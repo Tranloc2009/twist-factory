@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {fps} from './schema.ts';
 import type {Actor,Cue,Film,Scene,Shot,Story} from './schema.ts';
-import {decodeWav,encodeWav,sampleRate,speech} from './voice.ts';
+import {decodeWav,encodeWav,getProvider,sampleRate,speech} from './voice.ts';
 
 const samplesPerFrame=sampleRate/fps;
 const maxLine=32;
@@ -21,11 +21,19 @@ export function captionGroups(text:string):string[] {
   return Array.from({length:Math.ceil(lines.length/2)},(_,i)=>lines.slice(i*2,i*2+2).join('\n'));
 }
 function sentences(text:string){
-  return (text.match(/[^.!?…]+(?:[.!?…]+[”"]?|$)/gu)??[]).flatMap(s=>{
+  return text.split('\n').flatMap(paragraph=>paragraph.match(/[^.!?…]+(?:[.!?…]+[”"]?|$)/gu)??[]).flatMap(s=>{
     if(s.trim().length<125)return [s.trim()];
     const groups=captionGroups(s);
     return groups.map(g=>g.replace(/\n/g,' '));
   }).filter(Boolean);
+}
+
+function trimNeuralSilence(samples:Float32Array) {
+  let first=0,last=samples.length-1;
+  while(first<last&&Math.abs(samples[first])<.009)first++;
+  while(last>first&&Math.abs(samples[last])<.009)last--;
+  return samples.subarray(Math.max(0,first-Math.round(sampleRate*.055)),
+    Math.min(samples.length,last+Math.round(sampleRate*.10)+1));
 }
 function addCues(text:string, start:number,end:number,speaker?:Actor['id'],levels?:number[]){
   const groups=captionGroups(text);
@@ -42,7 +50,10 @@ function addCues(text:string, start:number,end:number,speaker?:Actor['id'],level
 export async function prepareAudio(story:Story,dir:string,cache:string,audioImports:Record<string,string>,check:()=>void) {
   await mkdir(dir,{recursive:true});
   const shots:Shot[]=[];
-  const segments:{at:number;samples:Float32Array}[]=[];
+  const provider=getProvider(story.language);
+  const neural=provider.id.startsWith('piper:');
+  const segments:{at:number;samples:Float32Array;gain?:number}[]=[];
+  let synthesized=0;
   let start=0;
   for(const scene of story.scenes){
     check();
@@ -61,18 +72,22 @@ export async function prepareAudio(story:Story,dir:string,cache:string,audioImpo
       cues.push(...addCues(scene.subtitle??lines.map(x=>x.text).join(' '),cursor,end));
       cursor=end;
     }else{
-      for(const line of lines){
+      for(const [index,line] of lines.entries()){
         check();
-        const data=await speech(cache,line.text,story,line.speaker);
+        const raw=await speech(cache,line.text,story,line.speaker,scene.beat,provider);
+        const data=neural?trimNeuralSilence(raw):raw;
+        synthesized++;
         const end=cursor+Math.ceil(data.length/samplesPerFrame);
         const levels=Array.from({length:end-cursor},(_,i)=>{
           let max=0;
           for(let j=Math.floor(i*samplesPerFrame);j<Math.min(data.length,(i+1)*samplesPerFrame);j+=8)max=Math.max(max,Math.abs(data[j]));
           return Math.min(1,max*4);
         });
-        segments.push({at:cursor,samples:data});
+        segments.push({at:cursor,samples:data,gain:neural&&scene.beat==='ending'?.91:1});
         if(scene.subtitle===undefined)cues.push(...addCues(line.text,cursor,end,line.speaker,levels));
-        cursor=end+3;
+        const next=lines[index+1];
+        const dramaticPause=scene.beat==='reveal'||scene.beat==='ending'||/^[“"]/.test(next?.text??'');
+        cursor=end+(next&&neural?(dramaticPause?10:5):3);
       }
       if(scene.subtitle!==undefined && (lines.length||scene.subtitle.trim()))cues.push(...addCues(scene.subtitle,start+4,lines.length?Math.max(start+5,cursor-3):start+Math.floor(scene.seconds*fps)));
     }
@@ -81,7 +96,7 @@ export async function prepareAudio(story:Story,dir:string,cache:string,audioImpo
     start+=frames;
   }
   if(start/fps>150)throw Error('Âm thanh làm phim dài trên 150 giây. Hãy rút ngắn lời thoại.');
-  const film:Film={story,shots,frames:start};
+  const film:Film={story,shots,frames:start,voiceProvider:synthesized?provider.id:undefined};
   const mix=mixAudio(film,segments);
   await writeFile(join(dir,'mix.wav'),encodeWav(mix.samples));
   return {film,peakDb:mix.peakDb,spokenClips:segments.length};
@@ -96,13 +111,13 @@ const bySound:Record<Scene['sounds'][number],{freq:number;seconds:number;gain:nu
   elevator:{freq:525,seconds:.63,gain:.1,noise:.03},cut:{freq:225,seconds:.26,gain:.08,noise:.5}
 };
 const tau=Math.PI*2;
-function mixAudio(film:Film,segments:{at:number;samples:Float32Array}[]){
+function mixAudio(film:Film,segments:{at:number;samples:Float32Array;gain?:number}[]){
   const length=Math.ceil(film.frames*samplesPerFrame);
   const voice=new Float32Array(length),duck=new Float32Array(length),mix=new Float32Array(length);
   for(const clip of segments){
     const from=Math.round(clip.at*samplesPerFrame), to=Math.min(length,from+clip.samples.length);
     const max=clip.samples.reduce((m,v)=>Math.max(m,Math.abs(v)),0);
-    const scale=.65/Math.max(.20,max);
+    const scale=.65*(clip.gain??1)/Math.max(.20,max);
     for(let i=from;i<to;i++) voice[i]+=clip.samples[i-from]*scale;
     const fade=Math.round(.16*sampleRate);
     for(let i=Math.max(0,from-fade);i<Math.min(length,to+fade);i++){

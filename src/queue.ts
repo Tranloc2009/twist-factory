@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {prepareAudio} from './audio.ts';
 import {dataDir,defaultOutput,loadJson,saveJson} from './io.ts';
-import {station,tomorrow} from './examples.ts';
+import {station,tomorrow,tomorrowDirected} from './examples.ts';
 import {contactFrames,rendererStatus,renderEpisode,savePackage,verifyMedia} from './render.ts';
 import {importStory,ollamaProvider,requestSchema} from './story.ts';
 import type {Request} from './story.ts';
@@ -87,6 +87,11 @@ export async function verifyAI(){
   }
   return check;
 }
+function sampleStory(source:Request['source']){
+  if(source==='station')return station;
+  return getProvider('vi').id.startsWith('piper:')?tomorrowDirected:tomorrow;
+}
+
 export async function enqueue(request:Request,options:{overrideVoice?:boolean;revisionOf?:string}={}){
   const model=state.settings.model;
   if(!rendererStatus().ready)throw Error('Bộ dựng chưa sẵn sàng. Kiểm tra Chrome hoặc Edge và chạy lại Setup.');
@@ -94,7 +99,7 @@ export async function enqueue(request:Request,options:{overrideVoice?:boolean;re
     if(request.mode==='prompt'&&!request.idea.trim())throw Error('Hãy nhập một ý tưởng ngắn.');
     if(!(await health()).ai.ready)throw Error('Kiểm tra model Ollama trong Cài đặt hoặc dùng Nhập kịch bản.');
   }
-  const story=request.mode==='import'?importStory(request,options.overrideVoice):request.mode==='sample'?(request.source==='tomorrow'?tomorrow:station):undefined;
+  const story=request.mode==='import'?importStory(request,options.overrideVoice):request.mode==='sample'?sampleStory(request.source):undefined;
   if(request.background)await readBackground(request.background);
   if(story){
     for(const [scene,id] of Object.entries(request.audioImports)){
@@ -134,7 +139,7 @@ async function run(job:Job,signal:AbortSignal){
   let story=await loadJson<Story|null>(storyFile,null);
   if(!story){
     await stage(job,'writing',job.request.mode==='sample'?'Đọc kịch bản mẫu.':job.request.mode==='import'?'Đọc kịch bản đã nhập.':'Biên kịch bằng Ollama.',signal);
-    if(job.request.mode==='sample')story=job.request.source==='tomorrow'?tomorrow:station;
+    if(job.request.mode==='sample')story=sampleStory(job.request.source);
     else if(job.request.mode==='import')story=importStory(job.request,job.overrideVoice);
     else{
       const recent=state.jobs.filter(j=>j.status==='completed').slice(-8).map(j=>j.title+' · '+(j.genre??''));

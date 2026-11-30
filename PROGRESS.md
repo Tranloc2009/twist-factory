@@ -21,3 +21,5 @@
 **Còn kiểm thử khi có môi trường** — Chạy Auto/Từ ý tưởng với một model Ollama thật, thử giọng neural có giấy phép phù hợp, đo trên cấu hình i5-12400F / RTX 3050.
 
 **Kiểm tra tích hợp** — Tạo tập từ JSON với ảnh SVG được nạp, dừng máy chủ khi đang dựng, mở lại và hoàn tất phim 5,2 giây mà không tạo lại WAV. Thử HTTP Range 206, duyệt, sửa phiên bản, hủy batch ba tác vụ và khôi phục phim sang kho trống. Mã SVG chủ động bị từ chối. Đã mở trình phát và kiểm tra khung hình tiếng Việt trong trình duyệt. Bản xem trước của tập Full HD cũng được đọc lại ở 540 × 960, 30 fps, H.264/AAC.
+
+**Cập nhật giọng kể** — Đã xác minh bộ cài Piper đọc tiếng Việt trên Windows. Cảnh mở đọc gọn, cảnh tiết lộ có khoảng dừng dài hơn và câu kết giảm nhẹ âm lượng. Bản dựng mới của *Tin nhắn từ ngày mai* dài 49,50 giây, 1080 × 1920, 30 fps. Qua kiểm tra kỹ thuật với 20 lời đọc, 20 đoạn phụ đề và đỉnh âm sau mã hóa −3,56 dBFS. Gói phim lưu model đã dùng để lồng tiếng.

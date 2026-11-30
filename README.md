@@ -38,11 +38,15 @@ Vy: Ai đã chỉnh lại giờ?
 
 Để bật **Tự động** và **Từ ý tưởng**, cài [Ollama cho Windows](https://docs.ollama.com/windows), dùng model local nhỏ đã tải và nhập chính xác tên model trong **Cài đặt → Lưu và kiểm tra model**. Studio gọi Ollama trên cổng loopback 11434, kiểm tra phản hồi thật rồi mới mở hai chế độ này. Cài model là bước riêng. Không có model được tải tự động. [Ollama Structured Outputs](https://docs.ollama.com/capabilities/structured-outputs)
 
-Giọng mặc định dùng eSpeak NG ở ba cấu hình cao độ/tốc độ. Chất giọng mang âm sắc tổng hợp. Nếu đã cài Piper CLI có hỗ trợ `--output-raw` và một model tiếng Việt có giấy phép phù hợp, đặt hai biến môi trường Windows `TWIST_PIPER_EXE` và `TWIST_PIPER_VI_MODEL` thành đường dẫn đầy đủ đến tệp tương ứng. Đặt tệp `.onnx.json` bên cạnh model. Mở lại Studio để đọc cấu hình. Piper là tùy chọn và chưa được chạy thử trong phiên nghiệm thu. [eSpeak NG](https://github.com/espeak-ng/espeak-ng) · [Thông tin giấy phép giọng Piper](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md)
+Để dùng giọng tiếng Việt Piper VAIS-1000, chạy `Setup-Voice.cmd` một lần rồi mở lại Studio. Bộ cài tải tệp model 63 MB cùng các thư viện, đọc thử một câu và dùng Piper làm giọng Việt mặc định khi cài xong. Khi dựng, Studio điều chỉnh tốc độ theo cảnh, giữ khoảng lặng trước câu thoại và tính lại thời điểm phụ đề theo âm thanh. Ba lựa chọn giọng là ba nhịp đọc trên cùng người đọc của model. [Thẻ model VAIS-1000](https://huggingface.co/rhasspy/piper-voices/blob/main/vi/vi_VN/vais1000/medium/MODEL_CARD)
+
+eSpeak NG cung cấp giọng cơ bản khi chưa cài bộ Piper và cho tiếng Anh. Nếu đã có một bộ Piper CLI riêng, có thể chọn đường dẫn tệp chạy và model qua `TWIST_PIPER_EXE` và `TWIST_PIPER_VI_MODEL`. Đặt tệp `.onnx.json` bên cạnh model. [eSpeak NG](https://github.com/espeak-ng/espeak-ng) · [Thông tin giấy phép giọng Piper](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md)
 
 ## Đầu ra và kiểm tra
 
 Bản Full HD có `final.mp4` và `preview.mp4`. Chế độ chỉ xem trước có `preview.mp4`. Cả hai có thumbnail, SRT, kịch bản, storyboard, metadata, giấy phép tài nguyên, báo cáo kỹ thuật và khung đại diện. Bản chính dùng H.264 / AAC, 1080 × 1920, 30 fps. Giữ cả thư mục tập nếu muốn lưu dự án kèm video.
+
+Nếu lấy mã nguồn từ GitHub, dựng các tập mẫu trong **Thư viện**. Khi Piper đã sẵn sàng, chọn **Tin nhắn từ ngày mai** để dựng kịch bản đã chỉnh nhịp kể.
 
 | Tập | Thời lượng | Bản xuất | Thời gian dựng đo được |
 | --- | ---: | --- | ---: |

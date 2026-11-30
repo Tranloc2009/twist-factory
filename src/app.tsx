@@ -89,7 +89,7 @@ function Overview({state,go,open}:{state:Snapshot;go:(page:Page)=>void;open:(e:E
       <div className="section-heading"><h2>Trạng thái hệ thống</h2></div>
       <div className="system panel">
         <SystemRow label="AI biên kịch" ok={state.health.ai.ready} detail={state.health.ai.ready?'Sẵn sàng':'Cần thiết lập'}/>
-        <SystemRow label="Lồng tiếng" ok={Boolean(state.health.voice.vi)} detail={state.health.voice.vi.startsWith('piper')?'Piper':'eSpeak NG'}/>
+        <SystemRow label="Lồng tiếng" ok={Boolean(state.health.voice.vi)} detail={state.health.voice.vi.startsWith('piper')?'Piper · Giọng Việt':'eSpeak NG · Cơ bản'}/>
         <SystemRow label="Bộ dựng" ok={state.health.renderer.ready} detail={state.health.renderer.ready?'Sẵn sàng':'Cần kiểm tra'}/>
         <div className="system-row"><span><Icon name="disk" size={15}/> Dung lượng phim</span><small>{size(state.bytes)}</small></div>
         <button type="button" className="link-btn" onClick={()=>go('settings')}>{state.settings.onboarded?'Mở cài đặt':'Thiết lập lần đầu'} <Icon name="arrow" size={16}/></button>
@@ -245,7 +245,8 @@ function Settings({state,run,busy,go}:{state:Snapshot;run:Run;busy:boolean;go:(p
       </section>
       <section className="panel settings"><h2>Tài nguyên máy</h2>
         <SystemRow label="Bộ dựng" ok={state.health.renderer.ready} detail={state.health.renderer.browser??'Cần Chrome hoặc Edge'}/>
-        <SystemRow label="Lồng tiếng Việt" ok={Boolean(state.health.voice.vi)} detail={state.health.voice.vi.startsWith('piper')?'Piper':'eSpeak NG'}/>
+        <SystemRow label="Lồng tiếng Việt" ok={Boolean(state.health.voice.vi)} detail={state.health.voice.vi.startsWith('piper')?'Piper · Giọng Việt':'eSpeak NG · Cơ bản'}/>
+        {!state.health.voice.vi.startsWith('piper')&&<p>Chạy Setup-Voice.cmd trong thư mục Studio để cài giọng Piper, rồi mở lại Studio.</p>}
         <SelectField label="Ngôn ngữ mặc định" value={language} onChange={value=>setLanguage(value as 'vi'|'en')} options={opts(['vi','en'],['Tiếng Việt','English'])}/>
         <Field label="Thư mục lưu phim"><input value={folder} onChange={event=>setFolder(event.target.value)}/></Field>
         <button className="primary" disabled={busy} onClick={()=>void run(save,'Đã lưu cài đặt.')}>Lưu cài đặt</button>

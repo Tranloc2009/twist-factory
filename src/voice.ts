@@ -7,6 +7,8 @@ import {dirname,join} from 'node:path';
 import {spawn} from 'node:child_process';
 import type {Story,Actor} from './schema.ts';
 import {castLibrary} from './assets.ts';
+import {localVoiceId,localVoiceInstalled,localVoiceNotice,speakLocal} from './piper-local.ts';
+import type {Scene} from './schema.ts';
 // @ts-expect-error The upstream Emscripten entry point has no declarations.
 import ESpeakNg from 'espeak-ng';
 
@@ -16,6 +18,12 @@ export const sampleRate=22050;
 export const voiceNotice={name:'eSpeak NG',license:'GPL-3.0-or-later (phần mềm tổng hợp)',source:'https://github.com/espeak-ng/espeak-ng',type:'giọng tổng hợp offline'};
 const settings={narrator:{pitch:43,speed:182},bright:{pitch:60,speed:184},low:{pitch:32,speed:173}};
 type Voice = keyof typeof settings;
+type Beat=Scene['beat'];
+const beatPace:Record<Beat,number>={hook:.95,setup:1,escalation:.94,reveal:1.06,ending:1.10};
+function delivery(voice:Voice,beat:Beat){
+  const profile=voice==='low'?1.05:voice==='bright'?.93:1;
+  return {pace:beatPace[beat]*profile,variation:beat==='reveal'||beat==='ending'?.76:.68};
+}
 export function decodeWav(wav:Buffer):Float32Array {
   if(wav.toString('ascii',0,4)!=='RIFF'||wav.toString('ascii',8,12)!=='WAVE') throw Error('Cần tệp WAV PCM.');
   let rate=0,channels=0,bit=0,format=0,data:Buffer|undefined;
@@ -50,7 +58,7 @@ export function encodeWav(samples:Float32Array) {
 export type VoiceProvider = {
   id:string;
   available:(language:Story['language'])=>boolean;
-  speak:(text:string,language:Story['language'],voice:Voice)=>Promise<Buffer>;
+  speak:(text:string,language:Story['language'],voice:Voice,beat?:Beat)=>Promise<Buffer>;
 };
 export const espeak:VoiceProvider={
   id:'espeak-ng-1.0.2',
@@ -67,10 +75,10 @@ const piperModel=process.env.TWIST_PIPER_VI_MODEL;
 const piper:VoiceProvider={
   id:'piper:'+piperModel,
   available:language=>language==='vi'&&Boolean(piperExe&&piperModel),
-  speak(text,language,voice){
+  speak(text,language,voice,beat='setup'){
     return new Promise((resolve,reject)=>{
-      const duration=voice==='low'?'1.08':voice==='bright'?'.94':'1';
-      const proc=spawn(piperExe!,['--model',piperModel!,'--length-scale',duration,'--output-raw'],
+      const {pace,variation}=delivery(voice,beat);
+      const proc=spawn(piperExe!,['--model',piperModel!,'--length-scale',String(pace),'--noise-w-scale',String(variation),'--output-raw'],
         {windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:60000});
       const chunks:Buffer[]=[]; let error='';
       proc.stdout.on('data',c=>chunks.push(c));
@@ -91,16 +99,28 @@ const piper:VoiceProvider={
     });
   }
 };
-export const getProvider=(language:Story['language'])=>piper.available(language)?piper:espeak;
+const bundledPiper:VoiceProvider={
+  id:localVoiceId,
+  available:language=>language==='vi'&&localVoiceInstalled(),
+  speak(text,language,voice,beat='setup'){
+    const {pace,variation}=delivery(voice,beat);
+    return speakLocal(text,pace,variation);
+  }
+};
+export const getProvider=(language:Story['language'])=>
+  piper.available(language)?piper:bundledPiper.available(language)?bundledPiper:espeak;
 export const piperNotice={name:'Piper, model do người vận hành cấu hình',license:'Xem thẻ giấy phép của model đã cài. Gợi ý VAIS-1000, CC BY 4.0 cho bộ dữ liệu.',source:'https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md'};
-export async function speech(cache:string, text:string, story:Story,speaker?:Actor['id']) {
+export function speechNotice(id?:string){
+  if(id?.startsWith('piper:vais1000-medium-'))return localVoiceNotice;
+  return id?.startsWith('piper:')?piperNotice:voiceNotice;
+}
+export async function speech(cache:string, text:string, story:Story,speaker?:Actor['id'],beat:Beat='setup',provider=getProvider(story.language)) {
   const voice=speaker?castLibrary[speaker].voice:story.voice;
-  const provider=getProvider(story.language);
-  const key=createHash('sha256').update(JSON.stringify([provider.id,story.language,voice,text])).digest('hex');
+  const key=createHash('sha256').update(JSON.stringify([provider.id,story.language,voice,beat,text])).digest('hex');
   const file=join(cache,key+'.wav');
   try{return decodeWav(await readFile(file));}
   catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
-  const buffer=await provider.speak(text,story.language,voice);
+  const buffer=await provider.speak(text,story.language,voice,beat);
   const audio=decodeWav(buffer);
   if(!audio.some(value=>Math.abs(value)>.015)) throw Error('Bộ lồng tiếng trả về âm thanh rỗng.');
   await mkdir(cache,{recursive:true});

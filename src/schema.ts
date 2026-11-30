@@ -46,7 +46,7 @@ export type Actor = Scene['actors'][number];
 export type Prop = Scene['props'][number];
 export type Cue = {start:number;end:number;text:string;speaker?:Actor['id']; levels?:number[]};
 export type Shot = Scene & {start:number;frames:number;cues:Cue[]};
-export type Film = {story:Story;shots:Shot[];frames:number;background?:string};
+export type Film = {story:Story;shots:Shot[];frames:number;background?:string;voiceProvider?:string};
 export const fps = 30;
 
 export function validateStory(input:unknown, strict=false):Story {

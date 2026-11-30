@@ -9,7 +9,7 @@ import {root,saveJson} from './io.ts';
 import {assess,fps} from './schema.ts';
 import type {Film} from './schema.ts';
 import {subtitles} from './audio.ts';
-import {getProvider,voiceNotice,piperNotice} from './voice.ts';
+import {speechNotice} from './voice.ts';
 
 const platform=process.platform==='win32'?'win32-x64-msvc':process.platform+'-'+process.arch+'-gnu';
 const compositor=join(root,'node_modules','@remotion','compositor-'+platform);
@@ -141,7 +141,7 @@ export async function savePackage(film:Film,dir:string,imported:boolean){
     visual:{source:'TWIST FACTORY',type:'SVG và thiết kế nhân vật nguyên bản'},
     background:film.background?{source:'Ảnh nhập từ thiết bị',license:'Người nhập xác nhận có quyền sử dụng'}:undefined,
     musicAndEffects:{source:'TWIST FACTORY',type:'Tổng hợp bằng công thức trong src/audio.ts'},
-    voices:[getProvider(s.language).id.startsWith('piper:')?piperNotice:voiceNotice,
+    voices:[...(film.voiceProvider||!imported&&s.scenes.some(scene=>scene.narration||scene.dialogue.length)?[speechNotice(film.voiceProvider)]:[]),
       ...(imported?[{name:'Audio nhập',license:'Người nhập xác nhận có quyền sử dụng'}]:[])]
   });
 }

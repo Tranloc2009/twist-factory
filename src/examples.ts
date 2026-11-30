@@ -26,6 +26,19 @@ export const tomorrow = validateStory({
   ]
 },true);
 
+const directedLines=[
+  'Tin nhắn đến từ chính số của tôi.\n“Mười hai giờ, đừng xuống cầu thang.”',
+  'Người gửi chỉ ký một chữ L. Kèm theo là ảnh chiếc ốp nứt của tôi.\nNgày chụp ghi… ngày mai.',
+  'Đến phòng kỹ thuật, tôi nghe tiếng Lan gõ cửa. Gió kéo cánh cửa vào trong. Tôi nhìn lên: thanh chốt đang trượt.',
+  'Máy lại rung. Trong ảnh, Lan bị nhốt và đang cầm điện thoại của tôi.\nThì ra, ngày mai tôi đã bỏ chạy.',
+  'Lan muốn tôi đi vòng ra hành lang. Chỉ ở phía này tôi mới với được thanh chốt.\nTôi lao tới. Vừa kịp.',
+  'Lan bước ra. Dòng tin cũ biến mất.\nRồi máy rung. “Lần này, cậu ở lại.”'
+];
+export const tomorrowDirected=validateStory({
+  ...tomorrow,title:'Tin nhắn từ ngày mai · Bản giọng mới',
+  scenes:tomorrow.scenes.map((scene,i)=>({...scene,narration:directedLines[i]}))
+},true);
+
 export const station = validateStory({
   title:'Phòng chờ chuyến số không',language:'vi',genre:'Emotional Drama',style:'depth',voice:'bright',
   premise:'Một trạm xe đã đóng cửa nhận trả hành lý cho những người từng bỏ dở một lời hứa.',
