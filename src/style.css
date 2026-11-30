@@ -178,3 +178,6 @@ progress{accent-color:#a885f7;height:10px;width:min(80%,470px)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
 
 .backup-path{overflow-wrap:anywhere}.settings .field{max-width:650px}
+
+@media(max-width:760px){.review-layout{grid-template-columns:minmax(0,1fr)}.player video{max-height:68vh}.heading>div{min-width:0}.heading h1{overflow-wrap:anywhere}}
+@media(max-width:430px){.heading{align-items:flex-start;flex-wrap:wrap}.review-data{min-width:0}.scene-picker{min-width:0}}

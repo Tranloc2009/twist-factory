@@ -345,7 +345,7 @@ function App(){
   return <div className="shell">
     <aside className="sidebar">
       <button className="brand" onClick={()=>go('overview')} aria-label="Twist Factory, tổng quan"><span className="brand-mark"><Icon name="spark" size={24}/></span><span>TWIST<br/>FACTORY</span></button>
-      <nav>{nav.map(([id,label,icon])=><button className={page===id?'current':''} key={id} aria-current={page===id?'page':undefined} onClick={()=>go(id)}><Icon name={icon}/><span>{label}</span>{id==='queue'&&Boolean(state?.jobs.filter(j=>j.status==='queued'||active(j.status)).length)&&<i/>}</button>)}</nav>
+      <nav>{nav.map(([id,label,icon])=><button className={page===id?'current':''} key={id} aria-label={label} aria-current={page===id?'page':undefined} onClick={()=>go(id)}><Icon name={icon}/><span>{label}</span>{id==='queue'&&Boolean(state?.jobs.filter(j=>j.status==='queued'||active(j.status)).length)&&<i/>}</button>)}</nav>
       <div className="sidebar-foot"><span><i/> Studio cục bộ</span><small>TWIST FACTORY v0.1</small></div>
     </aside>
     <div className="workspace"><header className="topbar"><div><span>Studio</span><b>/</b>{shown?'Xem phim':nav.find(n=>n[0]===page)?.[1]}</div><span className="local"><i/> {loading?'Đang kết nối':'Trên máy này'}</span></header>
