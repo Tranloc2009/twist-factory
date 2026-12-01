@@ -7,6 +7,26 @@ echo  Chi can double-click file nay, khong can
 echo  mo PowerShell hay go lenh gi ca.
 echo ============================================
 echo.
+if not exist "%~dp0Setup-Studio.cmd" goto notextracted
+if not exist "%~dp0launchind-node.cmd" goto notextracted
+goto extracted
+:notextracted
+echo ============================================
+echo  File nay dang chay trong thu muc tam - co
+echo  nghia la ban dang mo file trong file ZIP
+echo  chua giai nen, nen cac file khac khong co
+echo  mat de chay cung.
+echo.
+echo  Lam theo cac buoc sau:
+echo  1. Dong cua so nay lai.
+echo  2. Chuot phai vao file ZIP twist-factory,
+echo     chon Extract All, chon Desktop.
+echo  3. Mo thu muc vua giai nen tren Desktop,
+echo     double-click lai file nay.
+echo ============================================
+pause
+exit /b 1
+:extracted
 echo [Buoc 1/4] Kiem tra Node.js...
 call "%~dp0launch\find-node.cmd"
 if not defined TWIST_NODE goto needsetup
