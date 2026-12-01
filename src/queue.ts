@@ -4,7 +4,7 @@ import {access,cp,mkdir,readFile,readdir,stat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {prepareAudio} from './audio.ts';
-import {dataDir,defaultOutput,loadJson,saveJson} from './io.ts';
+import {dataDir,defaultOutput,loadJson,saveJson,studioUrl} from './io.ts';
 import {station,tomorrow,tomorrowDirected} from './examples.ts';
 import {buildCover,contactFrames,crfForQuality,rendererStatus,renderEpisode,renderEpisodeIncremental,savePackage,verifyMedia} from './render.ts';
 import {runQualityControl} from './quality.ts';
@@ -65,7 +65,7 @@ export async function projectAudioOptions(manifest:ProductionManifest):Promise<{
   options.audioConfig=manifest.audio;
   options.subtitleEdits=manifest.subtitles.edits;
   const audioLicenses:{name:string;license:string;source:string}[]=[];
-  const studioUrl='http://127.0.0.1:'+(process.env.TWIST_PORT??'4177');
+  const studioUrlValue=studioUrl();
   let fontUrl:string|undefined, fontFamily:string|undefined;
   // Nhạc nền import (WAV/MP3/M4A/OGG — giải mã trong prepareAudio).
   if(manifest.audio.musicAssetId){
@@ -105,7 +105,7 @@ export async function projectAudioOptions(manifest:ProductionManifest):Promise<{
     try{
       const {asset}=await readAssetFile(manifest.subtitles.fontAssetId);
       if(asset.category!=='font')warnings.push(`Font “${asset.name}” thuộc danh mục “${asset.category}”, không phải font — đã dùng Arial.`);
-      else{fontUrl=studioUrl+'/api/library/file/'+asset.id; fontFamily='TwistCustomFont';}
+      else{fontUrl=studioUrlValue+'/api/library/file/'+asset.id; fontFamily='TwistCustomFont';}
     }catch(error){warnings.push(`Font phụ đề (mã ${manifest.subtitles.fontAssetId}) không đọc được — đã dùng Arial. ${error instanceof Error?error.message:''}`);}
   }
   return {options,fontUrl,fontFamily,audioLicenses,warnings};
@@ -120,7 +120,7 @@ export async function projectVisuals(manifest:ProductionManifest,story?:Story):P
     assetsByName:new Map(assets.map(a=>[a.name.toLowerCase(),a])),
     characters:new Map(characters.map(c=>[c.id,c])),
     dataUriFor:(asset)=>assetDataUri(asset.id),
-    studioUrl:'http://127.0.0.1:'+(process.env.TWIST_PORT??'4177'),
+    studioUrl:studioUrl(),
   },story);
 }
 

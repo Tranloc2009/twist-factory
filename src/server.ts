@@ -7,7 +7,7 @@ import {extname,join,resolve,sep} from 'node:path';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {root,dataDir,defaultOutput,loadJson,saveJson} from './io.ts';
+import {root,dataDir,defaultOutput,loadJson,saveJson,cloudMode,studioHost} from './io.ts';
 import {actionJob,backupList,createBackup,restoreBackup,changeSettings,closeQueue,enqueue,findJob,health,importsDir,packaged,queueView,resumeStartup,revise,setPause} from './queue.ts';
 import {promptTemplate,requestSchema} from './story.ts';
 import {detectFormat,importScript} from './import-formats.ts';
@@ -37,10 +37,16 @@ import type {SnapshotLabel} from './analytics.ts';
 import {buildDashboard} from './dashboard.ts';
 import type {ProductionManifest} from './manifest.ts';
 import type {ManifestOptions} from './manifest.ts';
-const port=Number(process.env.TWIST_PORT??4177);
-if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Cổng Studio không hợp lệ.');
+const rawPort=process.env.PORT??process.env.TWIST_PORT;
+const port=rawPort===undefined||rawPort.trim()===''?4177:Number(rawPort);
+if(!Number.isInteger(port)||port<1||port>65535)throw Error('Cổng Studio không hợp lệ.');
+// Cloud: host cấp PORT thì bind 0.0.0.0 để host kiểm tra sống và proxy được
+// vào container; local không đặt PORT thì vẫn loopback như trước (AGENTS.md).
+const host=studioHost();
+const cloud=cloudMode();
 const site='http://127.0.0.1:'+port;
 const allowedHosts=new Set(['127.0.0.1:'+port,'localhost:'+port]);
+const hostOf=(value?:string)=>value?.replace(/^https?:\/\//,'').split('/')[0];
 const dist=join(root,'dist');
 const files=new Set(['final.mp4','preview.mp4','thumbnail.png','cover.png','contact-sheet.png','subtitles.srt','subtitles.vtt','audio-report.json','script.txt','script.md','story.json','production-manifest.json','tiktok-caption.txt','hashtags.txt','asset-licenses.json','render-info.json','storyboard.json','metadata.json','licenses.json','quality-report.json']);
 const mediaTypes:Record<string,string>={'.mp4':'video/mp4','.png':'image/png','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.srt':'application/x-subrip; charset=utf-8','.vtt':'text/vtt; charset=utf-8','.svg':'image/svg+xml'};
@@ -128,17 +134,31 @@ function manifestOptionsFromInput(input:ProjectInput):ManifestOptions{
 }
 const server=createServer(async (req,res)=>{
   try{
-    if(!req.headers.host||!allowedHosts.has(req.headers.host))return json(res,{error:'Studio chỉ mở trên máy này.'},403);
+    const method=req.method;
+    const url=new URL(req.url??'/',site);
+    // Kiểm tra sống cho host cloud (Railway/Render/Fly): trả 200, không lộ
+    // thông tin nhạy cảm, không cần qua kiểm tra Host.
+    if((method==='GET'||method==='HEAD')&&url.pathname==='/health'){
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      if(method==='HEAD'){res.end();return;}
+      res.end(JSON.stringify({ok:true,service:'twist-factory',status:'running'}));
+      return;
+    }
+    // Local: chỉ nhận Host loopback. Cloud: Host là tên miền công khai của
+    // host nên chấp nhận mọi Host; kiểm tra nguồn (origin) cho POST vẫn giữ.
+    if(!req.headers.host||(!cloud&&!allowedHosts.has(req.headers.host)))return json(res,{error:'Studio chỉ mở trên máy này.'},403);
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
-    const method=req.method;
-    const url=new URL(req.url??'/',site);
     if(method==='POST'){
-      if(req.headers.origin&&!allowedHosts.has(req.headers.origin.replace(/^http:\/\//,'')))return json(res,{error:'Nguồn yêu cầu không hợp lệ.'},403);
+      // Cloud: Studio mở qua tên miền công khai của host/proxy (Codespaces,
+      // Railway...), Host có thể bị proxy viết lại thành localhost nên không
+      // so sánh Origin với Host nữa; ai có link vốn đã dùng được Studio.
+      if(!cloud&&req.headers.origin&&!allowedHosts.has(hostOf(req.headers.origin)??'')&&hostOf(req.headers.origin)!==req.headers.host)return json(res,{error:'Nguồn yêu cầu không hợp lệ.'},403);
       if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,{error:'Hành động phải đến từ Studio.'},403);
     }
-    if(method==='GET'&&url.pathname==='/api/identity')return json(res,{name:'Twist Factory',project:root});
+    // Cloud: không lộ đường dẫn tuyệt đối trên máy chủ qua /api/identity.
+    if(method==='GET'&&url.pathname==='/api/identity')return json(res,cloud?{name:'Twist Factory'}:{name:'Twist Factory',project:root});
     if(method==='POST'&&url.pathname==='/api/shutdown'){
       const token=process.env.TWIST_LAUNCHER_TOKEN;
       if(!token||req.headers['x-studio-launcher']!==token)return json(res,{error:'Cần khởi chạy bằng launcher.'},403);
@@ -443,7 +463,7 @@ const server=createServer(async (req,res)=>{
 await access(join(dist,'index.html')).catch(()=>{throw Error('Chưa có giao diện Studio. Chạy Setup-Studio.cmd.');});
 await mkdir(dataDir,{recursive:true});
 server.on('error',(error)=>{console.error(error.message);process.exitCode=1;});
-server.listen(port,'127.0.0.1',()=>{resumeStartup();console.log('TWIST FACTORY '+site);console.log(describeMachineProfile());});
+server.listen(port,host,()=>{resumeStartup();console.log('TWIST FACTORY http://'+host+':'+port+(cloud?' (cloud mode: bind 0.0.0.0, cổng từ PORT)':''));console.log(describeMachineProfile());});
 async function shutdown(){
   server.close();
   await closeQueue();

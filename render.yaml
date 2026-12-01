@@ -1,0 +1,16 @@
+# Render — deploy bằng Docker (Blueprint). Đẩy repo lên GitHub rồi chọn
+# "New +" -> "Blueprint" và trỏ vào repo này.
+# Lưu ý: Render chỉ cho 1 ổ đĩa bền (disk) mỗi service, gói Starter trở lên.
+# Ổ đĩa mount tại /app/data chứa cả dữ liệu Studio lẫn phim xuất ra
+# (TWIST_OUTPUT_DIR=/app/data/outputs, xem Dockerfile).
+services:
+  - type: web
+    name: twist-factory
+    env: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    plan: starter
+    disk:
+      name: twist-data
+      mountPath: /app/data
+      sizeGB: 10
