@@ -3,15 +3,15 @@ import {z} from 'zod';
 
 export const locations = ['hallway','apartment','elevator','bedroom','street','school','stairs','office','warehouse','security','rooftop','station'] as const;
 export const people = ['student','young-man','young-woman','adult','elder','stranger'] as const;
-export const actions = ['idle','walk','run','look-left','look-right','turn','blink','talk','reach','pick-up','hold-phone','read-message','open-door','knock','sit','stand','step-back','shock','fear','fall','point','gesture'] as const;
+export const actions = ['idle','walk','run','look-left','look-right','look-behind','turn','blink','talk','reach','pick-up','hold-phone','read-message','open-door','knock','sit','stand','step-back','shock','fear','fall','point','gesture'] as const;
 export const emotions = ['neutral','happy','sad','afraid','alarm','doubt','angry','surprised','confused','tense'] as const;
-export const shots = ['establishing','wide','medium','close','extreme','over-shoulder','pov'] as const;
+export const shots = ['establishing','wide','medium','close','extreme','over-shoulder','pov','insert','reaction','profile','low-angle','high-angle','dutch-angle'] as const;
 export const moves = ['hold','dolly-in','dolly-out','pan','tilt','track','shake','focus','dutch','reveal','slow-zoom'] as const;
 export const props = ['phone','clock','door','key','box','letter','photo','camera','tv','computer','mirror','desk'] as const;
-export const sounds = ['step','door','knock','ping','rain','wind','heart','rise','impact','room','elevator','cut'] as const;
+export const sounds = ['step','door','knock','ping','rain','wind','heart','rise','impact','room','elevator','cut','mechanical'] as const;
 export const themes = ['Mystery','Psychological Thriller','Science Fiction','Horror Mystery','Emotional Drama','Time Travel','School Mystery','Urban Legends','Supernatural','Detective','Unexpected Comedy'] as const;
 export const styles = ['cinematic','mystery','depth','cartoon'] as const;
-export const subtitleStyles = ['cinematic','minimal','karaoke','bold'] as const;
+export const subtitleStyles = ['cinematic','minimal','karaoke','bold','kinetic','word-highlight','dialogue-focus'] as const;
 export const profiles = ['narrator','bright','low'] as const;
 const actor = z.object({
   id:z.enum(people), x:z.number().min(65).max(475), action:z.enum(actions),
@@ -46,7 +46,43 @@ export type Actor = Scene['actors'][number];
 export type Prop = Scene['props'][number];
 export type Cue = {start:number;end:number;text:string;speaker?:Actor['id']; levels?:number[]};
 export type Shot = Scene & {start:number;frames:number;cues:Cue[]};
-export type Film = {story:Story;shots:Shot[];frames:number;background?:string;voiceProvider?:string};
+
+// --- Visual theo cảnh (Phase C) -------------------------------------------------
+// Nối asset thật từ Thư viện vào từng cảnh. Ảnh phẳng chỉ animate bằng
+// transform cả hình — không giả vờ có xương khớp (xem src/art.tsx).
+import type {ResolvedLighting} from './cinematics.ts';
+import type {MixReport} from './mixer.ts';
+export type LayerPart = 'head'|'torso'|'arm-left'|'arm-right'|'leg-left'|'leg-right';
+/** Hệ số parallax 2.5D từng lớp (Phase D). Mặc định: nền 0.15, trung cảnh 0.4, nhân vật 0.8, tiền cảnh 1.1. */
+export type ParallaxConfig = {background?:number;midground?:number;character?:number;foreground?:number};
+/** Ghi đè ánh sáng của một cảnh (Phase D). Không ghi đè thì suy ra từ dữ liệu cảnh. */
+export type LightingOverride = {preset?:'night'|'day'|'neon'|'flicker'|'window'|'phone';intensity?:number;flicker?:boolean};
+/** Ghi đè vị trí/hướng mặt của một nhân vật khi kế thừa continuity (Phase D). */
+export type ContinuityOverride = {x?:number;facing?:'left'|'right'};
+export type CharacterVisual =
+  | {mode:'svg'}
+  | {mode:'png'; image:string; width:number; height:number}
+  | {mode:'layered'; layers:{part:LayerPart; image:string; width:number; height:number}[]}
+  | {mode:'sprite'; image:string; width:number; height:number; cols:number; rows:number; frameFps:number}
+  | {mode:'video'; url:string};
+export type SceneVisual = {
+  background?:string; midground?:string; foreground?:string; overlays?:string[];
+  actors?: Partial<Record<Actor['id'], CharacterVisual>>;
+  /** Hệ số parallax đã phân giải + ánh sáng đã phân giải của cảnh (Phase D). */
+  parallax?: Required<ParallaxConfig>; lighting?: ResolvedLighting;
+};
+export type FilmVisuals = Record<string, SceneVisual>;
+export type Film = {story:Story;shots:Shot[];frames:number;background?:string;voiceProvider?:string;visuals?:FilmVisuals;
+  /** Khung hình/giây của bản xuất (Phase G): 30 mặc định, 60 chỉ dùng với chất lượng cao. */
+  fps?: 30 | 60;
+  /** Font phụ đề từ Thư viện (Phase F): URL file font + tên family để @font-face. */
+  subtitleFontUrl?:string; subtitleFontFamily?:string;
+  /** Vị trí hộp phụ đề (Phase F): 'bottom' mặc định, 'top' khi người dùng chọn. */
+  subtitlePosition?:'bottom'|'top';
+  /** Giấy phép của nhạc/SFX import dùng trong phim (để ghi licenses.json). */
+  audioLicenses?: {name:string; license:string; source:string}[];
+  /** Báo cáo trộn âm thanh (Phase F): peak, RMS, clipping, silence. */
+  mixReport?: MixReport};
 export const fps = 30;
 
 export function validateStory(input:unknown, strict=false):Story {

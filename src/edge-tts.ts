@@ -206,8 +206,12 @@ export async function synthesizeEdge(text:string,voice:string,beat:Beat='setup',
 export const edgeProvider:VoiceProvider={
   get id(){return edgeProviderId();},
   available:()=>true,
-  async speak(text,language,voice,beat='setup'){
+  async speak(text,language,voice,beat='setup',edgeVoice){
     if(language!=='vi')throw Error('Edge TTS trong Studio chỉ hỗ trợ giọng tiếng Việt.');
-    return synthesizeEdge(text,edgeVoiceFor(voice),beat,voice);
+    // Giọng riêng từng nhân vật (Phase F): ưu tiên giọng Edge trong
+    // Character Bible, sai định dạng thì báo rõ thay vì lặng lẽ dùng giọng mặc định.
+    const chosen=edgeVoice??edgeVoiceFor(voice);
+    if(!/^vi-VN-[A-Za-z]+Neural$/.test(chosen))throw Error('Giọng Edge không hợp lệ: '+chosen+'. Chỉ dùng giọng Neural tiếng Việt, ví dụ vi-VN-NamMinhNeural.');
+    return synthesizeEdge(text,chosen,beat,voice);
   }
 };

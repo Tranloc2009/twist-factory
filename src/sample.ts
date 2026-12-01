@@ -6,6 +6,7 @@ import {prepareAudio} from './audio.ts';
 import {dataDir,defaultOutput,saveJson} from './io.ts';
 import {station,tomorrow} from './examples.ts';
 import {contactFrames,renderEpisode,savePackage,verifyMedia} from './render.ts';
+import {runQualityControl} from './quality.ts';
 
 const series=[
   {id:'episode-0001',story:tomorrow,preview:false},
@@ -34,11 +35,13 @@ for(const {id,story,preview} of selected){
     if(step>last){last=step;console.log(id+' · '+pct+'%');}
   },controller.signal);
   const renderSeconds=(performance.now()-renderStart)/1000;
-  const quality=await verifyMedia(file,film,audio,onlyPreview,controller.signal);
+  const technical=await verifyMedia(file,film,audio,onlyPreview,controller.signal);
   if(!smoke){
     await contactFrames(file,film,dir,controller.signal);
     await savePackage(film,dir,false);
   }
+  const quality=await runQualityControl({file,film,audio,technical,
+    framesDir:join(dir,'frames'),assetWarnings:[],preview:onlyPreview});
   await saveJson(join(dir,'quality-report.json'),{...quality,renderSeconds,totalSeconds:(performance.now()-begun)/1000});
   console.log(JSON.stringify({id,renderSeconds,...quality},null,2));
   if(!quality.pass)process.exitCode=1;

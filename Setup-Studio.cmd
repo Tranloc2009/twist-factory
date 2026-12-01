@@ -3,6 +3,8 @@ setlocal
 cd /d "%~dp0"
 call "%~dp0launch\find-node.cmd"
 if not defined TWIST_NODE goto portable
+"%TWIST_NODE%" -e "process.exit(Number(process.versions.node.split('.')[0])>=23?0:1)" >nul 2>&1
+if errorlevel 1 goto portable
 for %%D in ("%TWIST_NODE%") do set "TWIST_NPM=%%~dpDnode_modules\npm\bin\npm-cli.js"
 if exist "%TWIST_NPM%" goto install
 :portable
@@ -24,6 +26,19 @@ if errorlevel 1 goto error
 if errorlevel 1 goto error
 "%TWIST_NODE%" "node_modules\vite\bin\vite.js" build
 if errorlevel 1 goto error
+echo.
+echo Kiem tra may truoc khi xong...
+set "TWIST_BROWSER="
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" set "TWIST_BROWSER=Chrome"
+if exist "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" set "TWIST_BROWSER=Chrome"
+if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe" set "TWIST_BROWSER=Chrome"
+if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set "TWIST_BROWSER=Edge"
+if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" set "TWIST_BROWSER=Edge"
+if defined TWIST_BROWSER (echo Da thay trinh duyet de dung phim: %TWIST_BROWSER%.) else (echo CANH BAO: Chua thay Chrome hay Edge. Studio can Chrome hoac Edge de dung MP4 - cai Chrome tai google.com/chrome hoac dung Edge co san tren Windows 10/11, roi chay lai Setup-Studio.cmd.)
+where powershell >nul 2>&1
+if not errorlevel 1 powershell -NoProfile -Command "try { if ((Get-PSDrive %SystemDrive:~0,1%).Free -lt 10GB) { exit 2 } } catch { exit 0 }" >nul 2>&1
+if errorlevel 2 echo CANH BAO: O %SystemDrive% con it hon 10 GB trong. Phim Full HD + cache segment co the lam day o - don bot file hoac giam TWIST_CACHE_MAX_GB roi chay lai.
+echo Nho: dong ho Windows phai dung gio (Cai dat ^> Time ^& language) thi giong Edge TTS moi doc duoc; sai gio qua 5 phut co the bi tu choi.
 echo Cai dat xong. Bam Start-Studio.cmd de mo.
 exit /b 0
 :error

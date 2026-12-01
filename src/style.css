@@ -181,3 +181,48 @@ progress{accent-color:#a885f7;height:10px;width:min(80%,470px)}
 
 @media(max-width:760px){.review-layout{grid-template-columns:minmax(0,1fr)}.player video{max-height:68vh}.heading>div{min-width:0}.heading h1{overflow-wrap:anywhere}}
 @media(max-width:430px){.heading{align-items:flex-start;flex-wrap:wrap}.review-data{min-width:0}.scene-picker{min-width:0}}
+
+.wizard{display:grid;gap:14px}
+.wizard-steps{display:flex;flex-wrap:wrap;gap:6px}
+.wizard-steps button{display:flex;align-items:center;gap:7px;border:1px solid #322c46;border-radius:8px;padding:8px 10px;font-size:.78rem;font-weight:650;color:#b0a8c1;background:none}
+.wizard-steps button b{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#242132;font-size:.72rem}
+.wizard-steps button.current{background:#2d2344;color:#e5d2ff;border-color:#50406b}
+.wizard-steps button.done{color:#8fd6b4}
+.wizard-steps button:disabled{opacity:.45;cursor:not-allowed}
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.summary-grid>div{border:1px solid #322c46;border-radius:10px;padding:10px;display:grid;gap:2px}
+.summary-grid small{color:#b0a8c1;font-size:.75rem}
+.warning-list{display:grid;gap:8px;padding:0;list-style:none}
+.warning-list li{border:1px solid #5a4436;background:#30251f;border-radius:10px;padding:10px 11px;font-size:.83rem;color:#ffd3a2}
+.warning-list small{display:block;color:#d4bca6;margin-top:3px}
+.slot-row{border:1px solid #322c46;border-radius:10px;padding:11px;display:grid;gap:8px}
+.slot-row h3{font-size:.9rem}
+.toolkit{margin-top:14px}
+.toolkit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:10px}
+.toolkit-item{border:1px solid #322c46;border-radius:10px;padding:10px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.toolkit-item h3{font-size:.85rem}
+.toolkit-item small{color:#b0a8c1}
+
+.asset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:11px;margin-top:14px}
+.asset-card{padding:0;overflow:hidden;text-align:left;display:block}
+.asset-card img{width:100%;aspect-ratio:16/10;object-fit:cover;display:block;background:#252136}
+.asset-card>div{padding:10px 11px}
+.asset-card h3{font-size:.85rem;overflow-wrap:anywhere}
+.asset-card small{color:#a8a0bd;line-height:1.5}
+.asset-card.selected{border-color:#a98afa;box-shadow:0 0 0 1px #a98afa}
+.asset-icon{display:grid;place-items:center;aspect-ratio:16/10;background:#252136;color:#c8adff;font-weight:800;letter-spacing:.08em}
+.asset-detail{display:grid;gap:12px;margin-top:14px;padding:18px}
+.asset-detail img,.asset-detail video{max-width:100%;max-height:320px;border-radius:10px;background:#12121c}
+.asset-detail audio{width:100%}
+.asset-detail p small{overflow-wrap:anywhere}
+.check-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 14px;margin-top:6px}
+.check-grid .checkline{justify-content:flex-start}
+
+/* Phase I — bảng số liệu (Analytics / Audio Studio): cuộn ngang trong panel,
+   không phá layout hẹp. */
+.data-table{width:100%;border-collapse:collapse;font-size:.82rem;display:block;overflow-x:auto}
+.data-table thead,.data-table tbody{display:table;width:100%}
+.data-table th,.data-table td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--edge);white-space:nowrap}
+.data-table th{color:var(--muted);font-weight:600}
+.data-table td{overflow-wrap:anywhere}
+.data-table tr:last-child td{border-bottom:0}

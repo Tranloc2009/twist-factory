@@ -1,10 +1,12 @@
 
 import React from 'react';
+import {Video} from 'remotion';
 import {castLibrary,locationsLibrary,palettes} from './assets.ts';
-import type {Actor,Prop,Shot,Story} from './schema.ts';
-const TAU=2*Math.PI;
+import {actorPoseAt,flickerLevel,hashSeed} from './cinematics.ts';
+import type {ResolvedLighting} from './cinematics.ts';
+import {spriteFrame} from './visuals.ts';
+import type {Actor,CharacterVisual,LayerPart,Prop,Shot,Story} from './schema.ts';
 export const clamp=(n:number)=>Math.max(0,Math.min(1,n));
-const ease=(n:number)=>.5-.5*Math.cos(Math.PI*clamp(n));
 const positions=[-110,-12,88,184,286,390,477,565];
 type Palette = typeof palettes[keyof typeof palettes];
 
@@ -111,34 +113,14 @@ export function PropArt({prop,t,opens}:{prop:Prop;t:number;opens:number}) {
 export function ActorArt({actor,frame,talk,level,offset}:{actor:Actor;frame:number;talk:boolean;level:number;offset:number}) {
   const person=castLibrary[actor.id], {action,expression}=actor;
   const raw=frame/30;
-  const elapsed=Math.max(0,raw-actor.delay);
-  const t=Math.min(elapsed,actor.seconds)*actor.speed;
-  const running=action==='run', walking=action==='walk'||running;
-  const progress=ease(elapsed/actor.seconds);
-  const phase=t*(running?2.5:1.45)*TAU;
-  const envelope=ease(elapsed/.3);
-  const f=actor.intensity*envelope;
-  const pulse=Math.sin(raw*2.4);
-  const bend=action==='sit'?55:action==='stand'?55*(1-progress):0;
-  const lean=action==='fall'?76*progress:action==='step-back'?-13*Math.sin(progress*Math.PI):running?13:action==='fear'?-7:0;
-  const reaction=action==='shock'?-24*Math.sin(progress*Math.PI)**2:0;
-  const stride=walking?Math.sin(phase)*(running?27:18)*f:0;
-  const delta=walking?(progress-.5)*(running?107:64)*actor.intensity:action==='step-back'?-37*progress:0;
-  const headLook=action==='look-left'?-10*progress:action==='look-right'?10*progress:action==='read-message'?8:0;
-  const dir=(actor.facing==='left'?-1:1)*(action==='turn'&&progress>.5?-1:1);
-  const turn=action==='turn'?.22+.78*Math.abs(Math.cos(Math.PI*progress)):1;
+  const pose=actorPoseAt(actor,frame,talk,level);
   const phone=action==='read-message'||action==='hold-phone';
-  const reaching=['reach','pick-up','open-door','knock','point','gesture'].includes(action);
-  const arm=phone?-58:reaching?-55*f+Math.sin(t*(action==='knock'?14:5))*13*f:action==='shock'?-90*Math.sin(progress*Math.PI):stride;
-  const isBlink=(raw+.43)%3.45<.11||(action==='blink'&&t%1<.15&&t>0);
-  const eye=expression==='alarm'||expression==='surprised'?7:expression==='angry'?3:5;
-  const brow=expression==='angry'?6:expression==='afraid'||expression==='sad'?-4:expression==='doubt'?5:0;
   const mouth=talk?2+level*15:expression==='surprised'||expression==='alarm'?9:2;
   const ink='#18172a', outline=3.5;
-  return <g transform={'translate('+(actor.x+offset+delta*dir)+' 645)'}>
-    <ellipse cx={reaction*.2} cy="3" rx="66" ry="13" fill="#090e1a" opacity=".66"/>
-    <g transform={'translate(0 '+(bend+pulse*1.8+reaction-(walking?Math.abs(Math.sin(phase))*11:0))+') rotate('+lean+') scale('+(person.width*dir*turn)+' '+person.height+')'} stroke={ink} strokeWidth={outline} strokeLinejoin="round">
-      {[1,-1].map(side=><g key={side} transform={'translate('+(side*23)+' -108) rotate('+(side*stride+bend*.77)+')'}>
+  return <g transform={'translate('+(actor.x+offset+pose.dx)+' 645)'}>
+    <ellipse cx={pose.reaction*.2} cy="3" rx="66" ry="13" fill="#090e1a" opacity=".66"/>
+    <g transform={'translate(0 '+(pose.bend+pose.bob+pose.reaction)+') rotate('+pose.lean+') scale('+(person.width*pose.dir*pose.turnScale)+' '+person.height+')'} stroke={ink} strokeWidth={outline} strokeLinejoin="round">
+      {[1,-1].map(side=><g key={side} transform={'translate('+(side*23)+' -108) rotate('+(side*pose.stride+pose.bend*.77)+')'}>
         <path d="M-15 0H15L13 59L10 104H-13L-14 56Z" fill={side>0?'#293348':'#23293d'}/>
         <path d="M-13 93H12L24 104Q28 112 16 113H-13Z" fill="#151a30"/>
         <path d="M-10 110H20" stroke={person.trim} opacity=".76"/>
@@ -146,13 +128,13 @@ export function ActorArt({actor,frame,talk,level,offset}:{actor:Actor;frame:numb
       <path d="M-55 -193Q-53 -220 -28 -224H28Q54 -220 54 -194L44 -108Q1 -92 -44 -107Z" fill={person.clothing}/>
       <path d="M-53 -182L-26 -187L-19 -104L-44 -107Z" fill="#171528" opacity=".32" stroke="none"/>
       <path d="M-24 -220L0 -193L24 -220M0 -192V-109M15 -173H38V-153H15Z" fill="none" stroke={person.trim} strokeWidth="2.6"/>
-      {[-1,1].map(side=><g key={side} transform={'translate('+(side*47)+' -199) rotate('+(side>0?arm:-stride*.66+(action==='fear'?22:7))+')'}>
+      {[-1,1].map(side=><g key={side} transform={'translate('+(side*47)+' -199) rotate('+(side>0?pose.arm:pose.armLeft)+')'}>
         <path d="M-12 -10Q3 -15 12 1L11 43Q7 47 -10 47L-15 17Z" fill={person.clothing}/>
         <path d="M-10 44Q0 40 11 45L10 76H-10Z" fill={person.clothing}/>
         <path d="M-9 72Q5 69 11 77L9 91Q0 101 -8 91Z" fill={person.skin}/>
         {side>0&&phone&&<rect x="1" y="64" width="18" height="32" rx="4" fill="#3a777f" stroke={ink} strokeWidth="2"/>}
       </g>)}
-      <g transform={'translate('+headLook+' -253) rotate('+(action==='read-message'?9:headLook*.6+pulse*1.2)+')'}>
+      <g transform={'translate('+pose.headLook+' -253) rotate('+pose.headTilt+')'}>
         {['bob','hood'].includes(person.hair)&&<path d="M-54 -28Q-51 -64 0 -66Q51 -63 56 -23L53 52L-53 48Z" fill={person.hairColor}/>}
         <path d="M-14 30H14L19 55Q0 63 -19 54Z" fill={person.skin}/>
         <ellipse cx="-43" cy="5" rx="8" ry="13" fill={person.skin}/>
@@ -161,8 +143,8 @@ export function ActorArt({actor,frame,talk,level,offset}:{actor:Actor;frame:numb
         <path d="M-34 -3Q-27 31 -7 44Q-27 41 -37 24L-42 8Z" fill="#623746" opacity=".32" stroke="none"/>
         {person.hair==='bald'?<path d="M-42 -5Q-48 -32 -23 -43L-17 -32Q-31 -16 -30 1M28 -36Q50 -31 43 0L33 -2Z" fill={person.hairColor}/>:<path d={person.hair==='spike'?'M-47 1L-49 -30L-62 -34L-43 -49L-45 -63L-16 -57L6 -70L14 -58L42 -56L55 -37L41 -7L31 -28L-19 -19L-9 -33L-31 -21Z':'M-48 15L-54 -19Q-51 -60 0 -60Q47 -61 52 -26L45 9L31 -17Q8 -16 -14 -35Q-27 -10 -41 -6Z'} fill={person.hairColor}/>}
         <g strokeLinecap="round">
-          <path d={'M-29 '+(-13-brow)+'L-10 -14M10 -14L29 '+(-13-brow)} strokeWidth="3"/>
-          {[-1,1].map(side=><g key={side}><ellipse cx={side*19} cy="-2" rx="9" ry={isBlink?1:eye} fill="#f8e8de" strokeWidth="2"/>{!isBlink&&<circle cx={side*19+3+headLook*.15} cy="-2" r="3.2" fill={ink} stroke="none"/>}</g>)}
+          <path d={'M-29 '+(-13-poseBrow(expression))+'L-10 -14M10 -14L29 '+(-13-poseBrow(expression))} strokeWidth="3"/>
+          {[-1,1].map(side=><g key={side}><ellipse cx={side*19} cy={-2+pose.eyeDy} rx="9" ry={pose.blink?1:poseEye(expression)} fill="#f8e8de" strokeWidth="2"/>{!pose.blink&&<circle cx={side*19+3+pose.eyeDx} cy={-2+pose.eyeDy} r="3.2" fill={ink} stroke="none"/>}</g>)}
           <path d="M1 0L-5 13L2 15" stroke="#9a5960" fill="none" strokeWidth="2"/>
           {mouth>3?<ellipse cx="2" cy="27" rx={expression==='surprised'?8:9} ry={mouth*.55} fill="#51263c" strokeWidth="2"/>:<path d={expression==='happy'?'M-9 25Q2 38 13 23':expression==='sad'?'M-9 29Q2 22 12 28':'M-8 27Q3 29 12 25'} fill="none" stroke="#633044" strokeWidth="2.3"/>}
           <path d="M-31 13h8m49 0h6" stroke="#f4ae93" opacity=".65" strokeWidth="2"/>
@@ -172,6 +154,91 @@ export function ActorArt({actor,frame,talk,level,offset}:{actor:Actor;frame:numb
   </g>;
 }
 
+// --- Nhân vật từ asset thật (Phase C) -------------------------------------------
+// Ảnh phẳng chỉ animate bằng transform cả hình: di chuyển, nghiêng, nhấp nhô
+// thở, đu đưa khi đi. Không giả vờ có xương khớp — muốn cử động từng bộ
+// phận thì dùng artwork nhiều lớp (mỗi lớp transform riêng) hoặc sprite sheet.
+// Độ cao lông mày / độ mở mắt theo biểu cảm (tách khỏi ActorArt để dùng chung).
+const poseBrow=(expression:Actor['expression'])=>expression==='angry'?6:expression==='afraid'||expression==='sad'?-4:expression==='doubt'?5:0;
+const poseEye=(expression:Actor['expression'])=>expression==='alarm'||expression==='surprised'?7:expression==='angry'?3:5;
+
+const layerBox:Record<LayerPart,{x:number;y:number;w:number;h:number}> = {
+  head:{x:-70,y:-420,w:140,h:150}, torso:{x:-75,y:-290,w:150,h:170},
+  'arm-left':{x:-118,y:-290,w:56,h:175}, 'arm-right':{x:62,y:-290,w:56,h:175},
+  'leg-left':{x:-72,y:-140,w:62,h:140}, 'leg-right':{x:10,y:-140,w:62,h:140},
+};
+
+export function CutoutActor({actor,frame,talk,visual,clipId}:{actor:Actor;frame:number;talk:boolean;visual:CharacterVisual;clipId:string}) {
+  if(visual.mode==='svg')return null;
+  const raw=frame/30;
+  const m=actorPoseAt(actor,frame,talk);
+  const pulse=talk?1+.015*Math.sin(raw*9):1;
+  const outer='translate('+(actor.x+m.dx)+' '+(645+m.bob)+') rotate('+m.lean+') scale('+(m.dir*pulse)+' '+(pulse*m.breathe)+')';
+  if(visual.mode==='png'){
+    const h=400, w=h*visual.width/visual.height;
+    return <g transform={outer}><image href={visual.image} x={-w/2} y={-h} width={w} height={h} preserveAspectRatio="xMidYMid meet"/></g>;
+  }
+  if(visual.mode==='layered'){
+    const swing=actor.action==='walk'||actor.action==='run'?Math.sin(m.phase)*14*m.force:Math.sin(raw*1.2)*2;
+    return <g transform={outer}>
+      <ellipse cx="0" cy="3" rx="66" ry="13" fill="#090e1a" opacity=".66"/>
+      {visual.layers.map(layer=>{
+        const box=layerBox[layer.part];
+        const img=<image href={layer.image} x={box.x} y={box.y} width={box.w} height={box.h} preserveAspectRatio="xMidYMid meet"/>;
+        if(layer.part==='head')return <g key={layer.part} transform={'translate(0 '+m.bob*.5+') rotate('+(Math.sin(raw*1.2)*2)+')'}>{img}</g>;
+        if(layer.part==='arm-left')return <g key={layer.part} transform={'translate(-90 -285) rotate('+(-swing)+') translate(90 285)'}>{img}</g>;
+        if(layer.part==='arm-right')return <g key={layer.part} transform={'translate(90 -285) rotate('+swing+') translate(-90 285)'}>{img}</g>;
+        return <g key={layer.part}>{img}</g>;
+      })}
+    </g>;
+  }
+  if(visual.mode==='sprite'){
+    const index=spriteFrame(visual.cols,visual.rows,frame,visual.frameFps);
+    const col=index%visual.cols, row=Math.floor(index/visual.cols);
+    const fw=visual.width/visual.cols, fh=visual.height/visual.rows;
+    const scale=400/fh, dw=fw*scale;
+    return <g transform={outer}>
+      <clipPath id={clipId}><rect x={-dw/2} y={-400} width={dw} height={400}/></clipPath>
+      <image href={visual.image} x={-dw/2-col*dw} y={-400-row*400} width={visual.width*scale} height={visual.height*scale} clipPath={'url(#'+clipId+')'} preserveAspectRatio="none"/>
+    </g>;
+  }
+  // video: footage nhân vật chạy trong khung foreignObject (Chrome/Edge).
+  // Chưa kiểm chứng trên máy test (không có Chrome/Edge) — xem KNOWN_ISSUES.
+  return <g transform={outer}><foreignObject x="-110" y="-420" width="220" height="420">
+    <Video src={visual.url} muted style={{width:'100%',height:'100%',objectFit:'cover'}}/>
+  </foreignObject></g>;
+}
+
+
+// --- Ánh sáng điện ảnh (Phase D) ------------------------------------------------
+// Lớp ánh sáng vẽ trên nhân vật/đạo cụ, dưới phụ đề. Mọi thông số từ
+// resolveLighting (dữ liệu cảnh + ghi đè manifest): điện thoại trong phòng
+// tối sáng nhân vật gần đó, beat reveal tăng rim, flicker xác định theo frame.
+export function LightingOverlay({lighting,t}:{lighting:ResolvedLighting;t:number}) {
+  const flick=flickerLevel(t,lighting.flickerSeed);
+  const key=lighting.keyOpacity*flick;
+  return <>
+    <defs>
+      <radialGradient id="keyGlow"><stop stopColor={lighting.keyColor} stopOpacity=".8"/><stop offset="1" stopColor={lighting.keyColor} stopOpacity="0"/></radialGradient>
+      <radialGradient id="phoneGlowGrad"><stop stopColor="#8fe3d4" stopOpacity=".9"/><stop offset="1" stopColor="#8fe3d4" stopOpacity="0"/></radialGradient>
+      <linearGradient id="raysGrad" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#fff8de" stopOpacity=".28"/><stop offset="1" stopColor="#fff8de" stopOpacity="0"/></linearGradient>
+      <radialGradient id="lightVignette"><stop offset=".55" stopColor="#080a16" stopOpacity="0"/><stop offset="1" stopColor="#080a16" stopOpacity="1"/></radialGradient>
+    </defs>
+    <rect width="540" height="960" fill={lighting.keyColor} opacity={lighting.fillOpacity*.28*flick}/>
+    <ellipse cx="270" cy="300" rx="330" ry="240" fill="url(#keyGlow)" opacity={key}/>
+    <rect x="0" y="0" width="26" height="960" fill={lighting.rimColor} opacity={lighting.rimOpacity*.5}/>
+    <rect x="514" y="0" width="26" height="960" fill={lighting.rimColor} opacity={lighting.rimOpacity*.5}/>
+    {lighting.windowRays&&<g opacity={.8*flick}>
+      <path d="M180 0L60 960H150L240 0Z" fill="url(#raysGrad)"/>
+      <path d="M300 0L240 960H320L380 0Z" fill="url(#raysGrad)" opacity=".7"/>
+    </g>}
+    {lighting.neonColor&&<rect width="540" height="960" fill={lighting.neonColor} opacity={.07}/>}
+    {lighting.phoneGlow&&<ellipse cx={lighting.phoneGlow.x} cy={lighting.phoneGlow.y} rx={lighting.phoneGlow.radius} ry={lighting.phoneGlow.radius*.8} fill="url(#phoneGlowGrad)" opacity={lighting.phoneGlow.intensity}/>}
+    <rect width="540" height="960" fill="#000" opacity={lighting.shadowOpacity*.28}/>
+    <rect width="540" height="960" fill="url(#lightVignette)" opacity={lighting.vignette}/>
+  </>;
+}
+
 export function Atmosphere({shot,p,t}:{shot:Shot;p:Palette;t:number}) {
   return <>
     {shot.weather==='rain'&&<g stroke="#9fd2e2" strokeWidth="1.5" opacity=".34">{Array.from({length:34},(_,i)=>{
@@ -179,6 +246,11 @@ export function Atmosphere({shot,p,t}:{shot:Shot;p:Palette;t:number}) {
       return <path key={i} d={'M'+x+' '+y+'l-12 29'}/>;
     })}</g>}
     {shot.weather==='fog'&&<g opacity=".17">{[0,1,2].map(i=><ellipse key={i} cx={200+Math.sin(t*.4+i)*130} cy={570+i*50} rx="310" ry="64" fill="url(#pool)"/>)}</g>}
+    {(shot.light==='window'||shot.light==='day'||shot.light==='phone')&&<g fill="#fff8de">{Array.from({length:10},(_,i)=>{
+      const hx=hashSeed('dust-x'+i)%540, hy=hashSeed('dust-y'+i)%700;
+      const x=(hx+t*(3+i%4))%540, y=120+((hy+t*(5+i%3))%560);
+      return <circle key={i} cx={x} cy={y} r={1+i%2*.7} opacity={.18+.14*Math.sin(t*1.5+i)}/>;
+    })}</g>}
     <path d="M0 678L63 643H0ZM540 680L496 651L540 635Z" fill={p.ink} opacity=".8"/>
     {Array.from({length:12},(_,i)=><circle key={i} cx={(i*71+t*(4+i%5))%565} cy={(i*133+t*(7+i%4))%900} r={1+i%3*.55} fill={p.rim} opacity={.12+.13*Math.sin(t+i)**2}/>)}
     <rect width="540" height="960" fill="url(#vignette)" pointerEvents="none"/>

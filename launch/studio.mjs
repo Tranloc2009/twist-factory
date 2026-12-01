@@ -3,6 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {mkdir,open,readFile,writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {spawn} from 'node:child_process';
+import {availableParallelism,totalmem} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
 const root=resolve(fileURLToPath(new URL('../',import.meta.url)));
@@ -47,7 +48,12 @@ async function main(){
   const out=await open(join(data,'studio.log'),'w');
   const errPath=join(data,'studio-error.log');
   const err=await open(errPath,'w');
-  const child=spawn(process.execPath,['src/server.ts'],{cwd:root,detached:true,windowsHide:true,stdio:['ignore',out.fd,err.fd],
+  // Heap Node cho máy 16GB (Phase J): mặc định 4096 MB, ghi đè bằng
+  // TWIST_NODE_HEAP_MB (512–12288). Heap mặc định của Node thường chỉ ~2 GB,
+  // dễ hết bộ nhớ khi storyboard lớn hoặc nhiều asset data URI.
+  const heapMb=(()=>{const n=Number(process.env.TWIST_NODE_HEAP_MB);return Number.isFinite(n)?Math.max(512,Math.min(12288,Math.floor(n))):4096;})();
+  console.log(`Twist Factory · ${availableParallelism()} luồng CPU · RAM ${Math.round(totalmem()/1024**3)} GB · heap Node ${heapMb} MB · dựng ${Math.max(2,Math.min(8,availableParallelism()))} khung song song (TWIST_CONCURRENCY để đổi)`);
+  const child=spawn(process.execPath,['--max-old-space-size='+heapMb,'src/server.ts'],{cwd:root,detached:true,windowsHide:true,stdio:['ignore',out.fd,err.fd],
     env:{...process.env,TWIST_LAUNCHER_TOKEN:token}});
   let ended=false, failure;
   child.once('error',error=>{failure=error;ended=true;});

@@ -11,6 +11,12 @@ import {captionGroups,prepareAudio,subtitles} from '../src/audio.ts';
 import {decodeWav,espeak,getProvider,speechNotice} from '../src/voice.ts';
 import {buildSsml,edgeVoiceFor,secMsGecToken,secMsGecVersion,synthesizeEdge} from '../src/edge-tts.ts';
 
+test('từ chối chế độ viết kịch bản tự động đã gỡ (auto/prompt)',()=>{
+  assert.equal(requestSchema.safeParse({mode:'auto',idea:'một ý tưởng'}).success,false);
+  assert.equal(requestSchema.safeParse({mode:'prompt',idea:'một ý tưởng'}).success,false);
+  assert.equal(requestSchema.parse({mode:'import',script:'Tiêu đề: X'}).mode,'import');
+  assert.equal(requestSchema.parse({mode:'sample',source:'tomorrow'}).mode,'sample');
+});
 test('mỗi phim mẫu có hồ sơ cú twist và manh mối xuất hiện trước cảnh tiết lộ',()=>{
   for(const story of [tomorrow,station]){
     assert.equal(validateStory(story,true).twists.length,2);

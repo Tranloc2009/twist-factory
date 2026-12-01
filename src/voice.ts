@@ -59,7 +59,7 @@ export function encodeWav(samples:Float32Array) {
 export type VoiceProvider = {
   id:string;
   available:(language:Story['language'])=>boolean;
-  speak:(text:string,language:Story['language'],voice:Voice,beat?:Beat)=>Promise<Buffer>;
+  speak:(text:string,language:Story['language'],voice:Voice,beat?:Beat,edgeVoice?:string)=>Promise<Buffer>;
 };
 export const espeak:VoiceProvider={
   id:'espeak-ng-1.0.2',
@@ -128,7 +128,12 @@ export function speechNotice(id?:string){
 // Edge vừa lỗi mạng thì bỏ qua Edge trong 10 phút, để các câu sau đi thẳng sang giọng dự phòng thay vì chờ hết timeout từng câu.
 let edgeFailedAt=0;
 const edgeUnavailable=()=>Date.now()-edgeFailedAt<10*60*1000;
-export async function speech(cache:string, text:string, story:Story,speaker?:Actor['id'],beat:Beat='setup',provider=getProvider(story.language)) {
+/**
+ * Đọc một câu. edgeVoice (tùy chọn, Phase F): giọng Edge riêng của nhân vật
+ * trong Character Bible — chỉ có tác dụng khi provider là Edge; Piper/eSpeak
+ * vẫn dùng hồ sơ giọng (pitch/speed) như trước. Cache WAV đổi theo giọng.
+ */
+export async function speech(cache:string, text:string, story:Story,speaker?:Actor['id'],beat:Beat='setup',provider=getProvider(story.language),edgeVoice?:string) {
   const voice=speaker?castLibrary[speaker].voice:story.voice;
   const fallbacks:VoiceProvider[]=[bundledPiper.available(story.language)?bundledPiper:piper.available(story.language)?piper:espeak,espeak];
   const candidates=provider.id.startsWith('edge:')
@@ -137,12 +142,12 @@ export async function speech(cache:string, text:string, story:Story,speaker?:Act
   let firstError:Error|undefined;
   for(const candidate of candidates){
     if(candidate.id.startsWith('edge:')&&edgeUnavailable())continue;
-    const key=createHash('sha256').update(JSON.stringify([candidate.id,story.language,voice,beat,text])).digest('hex');
+    const key=createHash('sha256').update(JSON.stringify([candidate.id,story.language,voice,beat,text,edgeVoice??''])).digest('hex');
     const file=join(cache,key+'.wav');
     try{return decodeWav(await readFile(file));}
     catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
     try{
-      const buffer=await candidate.speak(text,story.language,voice,beat);
+      const buffer=await candidate.speak(text,story.language,voice,beat,edgeVoice);
       const audio=decodeWav(buffer);
       if(!audio.some(value=>Math.abs(value)>.015)) throw Error('Bộ lồng tiếng trả về âm thanh rỗng.');
       await mkdir(cache,{recursive:true});

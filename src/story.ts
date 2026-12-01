@@ -1,24 +1,24 @@
 
-import {createHash} from 'node:crypto';
-import {join} from 'node:path';
 import {z} from 'zod';
-import {dataDir,saveJson,loadJson} from './io.ts';
 import {storySchema,themes,styles,subtitleStyles,profiles,validateStory,people,locations,actions,emotions,shots,moves,props,sounds} from './schema.ts';
 import type {Story,Scene} from './schema.ts';
+import {suggestShot} from './director.ts';
 
 export const requestSchema=z.object({
-  mode:z.enum(['auto','prompt','import','sample']),
-  idea:z.string().max(3000).default(''), script:z.string().max(65000).default(''),
+  mode:z.enum(['import','sample']),
+  script:z.string().max(65000).default(''),
   language:z.enum(['vi','en']).default('vi'), genre:z.enum(themes).default('Mystery'),
   style:z.enum(styles).default('cinematic'), seconds:z.union([z.literal(30),z.literal(45),z.literal(60)]).default(45),
-  count:z.union([z.literal(1),z.literal(3),z.literal(5),z.literal(7)]).default(1),
   subtitleStyle:z.enum(subtitleStyles).default('cinematic'),voice:z.enum(profiles).default('narrator'),
   preview:z.boolean().default(false), source:z.enum(['tomorrow','station']).default('tomorrow'),
   background:z.uuid().optional(),
+  projectId:z.uuid().optional(),
   audioImports:z.record(z.string().regex(/^[a-z0-9-]{1,25}$/),z.uuid()).default({})
 });
 export type Request=z.infer<typeof requestSchema>;
-const endpoint='http://127.0.0.1:11434';
+// Prompt mẫu để người dùng copy sang AI ngoài (AI Studio, ChatGPT...) rồi dán
+// kịch bản JSON trở lại. Đây chỉ là chuỗi text trong code, Studio không gọi
+// bất kỳ AI nào. Không có API key, không có model chạy trong pipeline.
 const schema=z.toJSONSchema(storySchema,{io:'input'});
 export const promptTemplate='Viết một phim ngắn nguyên bản với lời kể tự nhiên. Trả về duy nhất một object JSON theo schema bên dưới. '+
   'Bắt đầu bằng hook dưới 3 giây, có mục tiêu và bí ẩn rõ ràng. Viết ít nhất hai cú twist liên quan nhân quả và chỉ ra các ID cảnh cài manh mối trước mỗi twist. '+
@@ -26,67 +26,7 @@ export const promptTemplate='Viết một phim ngắn nguyên bản với lời 
   'Ở mỗi cảnh hãy viết lời kể, hành động thật và chi tiết nhìn thấy. Dùng x trong khoảng 100–430, props y khoảng 420–560. '+
   'Mỗi cảnh chỉ nên có một câu kể ngắn. Âm thanh, đạo cụ và camera chỉ dùng ID có trong schema.\n'+JSON.stringify(schema);
 
-async function generate(model:string,body:Record<string,unknown>,signal?:AbortSignal){
-  const response=await fetch(endpoint+'/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({model,stream:false,think:false,keep_alive:0,...body}),signal});
-  if(!response.ok)throw Error('Ollama trả lỗi HTTP '+response.status+'. Hãy kiểm tra tên model và tài nguyên máy.');
-  const json=await response.json() as {response?:string;error?:string};
-  if(typeof json.response!=='string'||!json.response.trim())throw Error(json.error??'Ollama trả kết quả rỗng.');
-  return json.response;
-}
-export async function checkOllama(model:string,probe=false){
-  if(!model)return {ready:false,detail:'Chưa chọn model Ollama.',models:[] as string[]};
-  try{
-    const response=await fetch(endpoint+'/api/tags',{signal:AbortSignal.timeout(2500)});
-    if(!response.ok)throw Error('Không đọc được danh sách model.');
-    const data=await response.json() as {models?:{name:string}[]};
-    const models=data.models?.map(m=>m.name)??[];
-    const installed=models.includes(model)||models.includes(model+':latest');
-    if(!installed)return {ready:false,detail:'Ollama đang chạy nhưng chưa có model này.',models};
-    if(probe) await generate(model,{prompt:'Trả lời đúng một từ: OK',options:{num_predict:16,num_ctx:1024}},AbortSignal.timeout(90000));
-    return {ready:true,detail:probe?'Model đã trả lời thử.':'Đã tìm thấy model trong Ollama.',models};
-  }catch {return {ready:false,detail:probe?'Chưa gọi thành công model Ollama.':'Chưa kết nối được Ollama trên máy.',models:[] as string[]};}
-}
-export async function writeStory(request:Request, model:string,recent:string[],variation:string,signal:AbortSignal){
-  const key=createHash('sha256').update(JSON.stringify([promptTemplate,request,model,recent,variation])).digest('hex');
-  const cachePath=join(dataDir,'ai-cache',key+'.json');
-  const cached=await loadJson<Story|null>(cachePath,null);
-  if(cached)return validateStory(cached,true);
-  const constraints={genre:request.genre,language:request.language,duration:request.seconds,style:request.style,
-    idea:request.idea||'Tự nghĩ một ý tưởng mới.',recent,variation,wordBudget:Math.round(request.seconds*2.3)};
-  let feedback='';
-  for(let attempt=0;attempt<3;attempt++){
-    signal.throwIfAborted();
-    const content=await generate(model,{format:schema,
-      prompt:promptTemplate+'\nYêu cầu tập phim: '+JSON.stringify(constraints)+
-        '\nDùng '+(request.seconds===30?'4 đến 5':'6 đến 7')+' cảnh. Tổng thời lượng dự kiến trong vòng 3 giây so với mục tiêu.'+feedback,
-      options:{temperature:attempt===0?.74:.45,num_ctx:8192,num_predict:3400}},
-      AbortSignal.any([signal,AbortSignal.timeout(300000)]));
-    try{
-      const candidate=validateStory({...JSON.parse(content),language:request.language,genre:request.genre,style:request.style,
-        voice:request.voice,subtitleStyle:request.subtitleStyle},true);
-      const total=candidate.scenes.reduce((n,s)=>n+s.seconds,0);
-      if(Math.abs(total-request.seconds)>5)throw Error('Tổng giây của các cảnh phải gần '+request.seconds+'.');
-      if(!candidate.scenes[0].narration.trim()&&!candidate.scenes[0].dialogue.length)throw Error('Hook cần có nội dung kể hoặc thoại.');
-      if(candidate.scenes.filter(s=>s.actors.length).length<Math.ceil(candidate.scenes.length/2))
-        throw Error('Phần lớn cảnh cần có nhân vật và hành động.');
-      if(recent.some(item=>item.toLocaleLowerCase().startsWith(candidate.title.toLocaleLowerCase()+' ·')))
-        throw Error('Tên phim trùng một tập mới sản xuất.');
-      await saveJson(cachePath,candidate);
-      return candidate;
-    }catch(error){
-      feedback='\nSửa lỗi ở lần trước: '+String(error).slice(0,600);
-    }
-  }
-  throw Error('Ollama chưa tạo được kịch bản hợp lệ sau ba lần. '+feedback);
-}
-
-export interface StoryProvider {
-  check:typeof checkOllama;
-  write:typeof writeStory;
-}
-export const ollamaProvider:StoryProvider={check:checkOllama,write:writeStory};
-const inferLocation=(text:string, fallback:Scene['location']):Scene['location']=>{
+export const inferLocation=(text:string, fallback:Scene['location']):Scene['location']=>{
   const t=text.toLowerCase();
   const names:[RegExp,Scene['location']][]=[[/bến xe|nhà ga|platform|train station/,'station'],[/cầu thang|stairs/,'stairs'],
     [/phòng giám sát|control room/,'security'],[/thang máy|elevator/,'elevator'],[/sân thượng|rooftop/,'rooftop'],
@@ -94,6 +34,16 @@ const inferLocation=(text:string, fallback:Scene['location']):Scene['location']=
     [/văn phòng|office/,'office'],[/nhà kho|warehouse/,'warehouse'],[/đường phố|street/,'street'],[/căn hộ|apartment/,'apartment']];
   return names.find(([test])=>test.test(t))?.[1]??fallback;
 };
+// Resolve enum dùng chung cho cả parser text/Markdown/SRT/VTT (src/import-formats.ts).
+export const resolveLocation=(value:unknown)=>normalizeEnum(value,locations,locationAliases);
+export const resolveShot=(value:unknown)=>normalizeEnum(value,shots,shotAliases);
+export const resolveMove=(value:unknown)=>normalizeEnum(value,moves,moveAliases);
+export const resolveProp=(value:unknown)=>normalizeEnum(value,props,propAliases);
+export const resolveSound=(value:unknown)=>normalizeEnum(value,sounds,soundAliases);
+export const resolveMusic=(value:unknown)=>normalizeEnum(value,['tense','soft','none'],musicAliases);
+export const resolveBeat=(value:unknown)=>normalizeEnum(value,['hook','setup','escalation','reveal','ending'],beatAliases);
+export const resolveAction=(value:unknown)=>normalizeEnum(value,actions,actionAliases);
+export const resolveEmotion=(value:unknown)=>normalizeEnum(value,emotions,emotionAliases);
 // --- Chuẩn hoá kịch bản nhập từ AI ngoài ------------------------------------
 // AI ngoài (AI Studio, ChatGPT, Claude...) thường trả JSON không đúng y hệt
 // schema: bọc trong markdown, kèm chữ giải thích, lồng trong {story:...},
@@ -103,7 +53,7 @@ const inferLocation=(text:string, fallback:Scene['location']):Scene['location']=
 // vẫn sai thì báo đúng cảnh + đúng trường bằng tiếng Việt.
 
 const stripDiacritics=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-const slugKey=(value:string)=>stripDiacritics(String(value)).toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+const slugKey=(value:string)=>stripDiacritics(String(value)).toLowerCase().replace(/đ/g,'d').trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 const clampNum=(value:number,min:number,max:number)=>Number.isFinite(value)?Math.max(min,Math.min(max,value)):min;
 
 function normalizeEnum<const T extends readonly string[]>(value:unknown,allowed:T,aliases:Record<string,T[number]>):T[number]|undefined{
@@ -115,7 +65,7 @@ function normalizeEnum<const T extends readonly string[]>(value:unknown,allowed:
 // Bí danh tiếng Việt / cách viết khác cho các enum trong schema.
 const locationAliases:Record<string,Scene['location']>={'truong':'school','truong-hoc':'school','lop-hoc':'school','ben-xe':'station','nha-ga':'station','cau-thang':'stairs','phong-giam-sat':'security','thang-may':'elevator','san-thuong':'rooftop','hanh-lang':'hallway','phong-ngu':'bedroom','van-phong':'office','nha-kho':'warehouse','kho':'warehouse','duong-pho':'street','can-ho':'apartment'};
 const peopleAliases:Record<string,Scene['actors'][number]['id']>={'hoc-sinh':'student','nam-sinh':'student','nam-thanh-nien':'young-man','nu-sinh':'young-woman','nu-thanh-nien':'young-woman','co-gai':'young-woman','nguoi-lon':'adult','ong-gia':'elder','nguoi-gia':'elder','nguoi-la':'stranger'};
-const shotAliases:Record<string,Scene['shot']>={'close-up':'close','can-canh':'close','extreme-close-up':'extreme','cuc-can':'extreme','wide-shot':'wide','toan-canh':'wide','medium-shot':'medium','trung-canh':'medium','establishing-shot':'establishing','over-shoulder':'over-shoulder','qua-vai':'over-shoulder','pov':'pov','goc-nhin':'pov'};
+const shotAliases:Record<string,Scene['shot']>={'close-up':'close','can-canh':'close','extreme-close-up':'extreme','cuc-can':'extreme','wide-shot':'wide','toan-canh':'wide','medium-shot':'medium','trung-canh':'medium','establishing-shot':'establishing','over-shoulder':'over-shoulder','qua-vai':'over-shoulder','pov':'pov','goc-nhin':'pov','insert':'insert','chen-chi-tiet':'insert','reaction':'reaction','phan-ung':'reaction','profile':'profile','nghieng-mat':'profile','low-angle':'low-angle','goc-thap':'low-angle','high-angle':'high-angle','goc-cao':'high-angle','dutch-angle':'dutch-angle','khung-nghieng':'dutch-angle'};
 const moveAliases:Record<string,Scene['move']>={'dolly-in':'dolly-in','tien-lai':'dolly-in','dolly-out':'dolly-out','lui-lai':'dolly-out','pan':'pan','lia-may':'pan','tilt':'tilt','nghieng-may':'tilt','track':'track','theo-doi':'track','shake':'shake','rung':'shake','focus':'focus','lay-net':'focus','dutch':'dutch','reveal':'reveal','he-lo':'reveal','slow-zoom':'slow-zoom','zoom-cham':'slow-zoom','hold':'hold','giu-nguyen':'hold'};
 const actionAliases:Record<string,Scene['actors'][number]['action']>={'di':'walk','chay':'run','noi':'talk','nhin-trai':'look-left','nhin-phai':'look-right','quay':'turn','chop-mat':'blink','voi':'reach','nhat':'pick-up','cam-dien-thoai':'hold-phone','doc-tin-nhan':'read-message','mo-cua':'open-door','go-cua':'knock','ngoi':'sit','dung':'stand','lui-lai':'step-back','soc':'shock','so-hai':'fear','nga':'fall','chi':'point','cu-chi':'gesture','dung-yen':'idle'};
 const emotionAliases:Record<string,Scene['actors'][number]['expression']>={'binh-thuong':'neutral','vui':'happy','buon':'sad','so':'afraid','hoang-hot':'alarm','nghi-ngo':'doubt','tuc-gian':'angry','ngac-nhien':'surprised','bo-roi':'confused','cang-thang':'tense'};
@@ -385,6 +335,172 @@ function normalizeImported(raw:unknown,request:Request):unknown{
   return story;
 }
 
+export interface ImportWarning {code:string; message:string; scene?:number; field?:string; suggestion?:string}
+
+export interface TextPart {
+  text:string; location?:Scene['location']; shot?:Scene['shot']; move?:Scene['move'];
+  props?:Scene['props'][number]['id'][]; sounds?:Scene['sounds']; music?:Scene['music'];
+  beat?:Scene['beat']; visual?:string;
+}
+
+// Dòng chỉ dẫn trong kịch bản text/Markdown, ví dụ:
+//   Góc máy: cận cảnh        Camera: pan        Đạo cụ: điện thoại, chìa khóa
+//   Nhạc: căng thẳng         Âm thanh: mưa      Bối cảnh: nhà kho
+//   (đạo diễn: nhân vật nhìn ra cửa sổ)
+// Dòng trong ngoặc đơn mà không phải chỉ dẫn thì ghi vào `visual` của cảnh.
+const directivePatterns:[RegExp,(value:string,part:TextPart,warnings:ImportWarning[],sceneIndex:number)=>void][]=[
+  [/^(?:góc máy|camera|shot)\s*:\s*(.+)$/i,(v,p,w,i)=>{const s=resolveShot(v);if(s)p.shot=s;else w.push({code:'goc-may-khong-biet',message:`Cảnh ${i+1}: góc máy “${v}” không có trong danh sách, đã dùng góc mặc định.`,scene:i+1,field:'shot',suggestion:'Dùng một trong: establishing, wide, medium, close, extreme, over-shoulder, pov, insert, reaction, profile, low-angle, high-angle, dutch-angle.'});}],
+  [/^(?:chuyển động|move)\s*:\s*(.+)$/i,(v,p,w,i)=>{const m=resolveMove(v);if(m)p.move=m;else w.push({code:'chuyen-dong-khong-biet',message:`Cảnh ${i+1}: chuyển động “${v}” không có trong danh sách, đã dùng chuyển động mặc định.`,scene:i+1,field:'move',suggestion:'Dùng một trong: hold, dolly-in, dolly-out, pan, tilt, track, shake, focus, dutch, reveal, slow-zoom.'});}],
+  [/^(?:đạo cụ|props?|vật dụng)\s*:\s*(.+)$/i,(v,p,w,i)=>{
+    const ids:string[]=[];
+    for(const name of v.split(/[,;]/).map(s=>s.trim()).filter(Boolean)){
+      const prop=resolveProp(name);
+      if(prop)ids.push(prop);
+      else w.push({code:'dao-cu-khong-biet',message:`Cảnh ${i+1}: đạo cụ “${name}” không có trong danh sách, đã bỏ qua đạo cụ này.`,scene:i+1,field:'props',suggestion:'Dùng một trong: phone, clock, door, key, box, letter, photo, camera, tv, computer, mirror, desk.'});
+    }
+    if(ids.length)p.props=ids as Scene['props'][number]['id'][];
+  }],
+  [/^(?:nhạc|music)\s*:\s*(.+)$/i,(v,p,w,i)=>{const m=resolveMusic(v);if(m)p.music=m;else w.push({code:'nhac-khong-biet',message:`Cảnh ${i+1}: nhạc “${v}” không hợp lệ, đã dùng nhạc mặc định.`,scene:i+1,field:'music',suggestion:'Dùng: tense, soft hoặc none.'});}],
+  [/^(?:âm thanh|sound|sfx)\s*:\s*(.+)$/i,(v,p,w,i)=>{
+    const ids:string[]=[];
+    for(const name of v.split(/[,;]/).map(s=>s.trim()).filter(Boolean)){
+      const s=resolveSound(name);
+      if(s)ids.push(s);
+      else w.push({code:'am-thanh-khong-biet',message:`Cảnh ${i+1}: âm thanh “${name}” không có trong danh sách, đã bỏ qua.`,scene:i+1,field:'sounds',suggestion:'Dùng một trong: step, door, knock, ping, rain, wind, heart, rise, impact, room, elevator, cut.'});
+    }
+    if(ids.length)p.sounds=ids as Scene['sounds'];
+  }],
+  [/^(?:bối cảnh|location)\s*:\s*(.+)$/i,(v,p,w,i)=>{const l=resolveLocation(v)??inferLocation(v,p.location??'hallway');p.location=l;}],
+  [/^(?:nhịp|beat)\s*:\s*(.+)$/i,(v,p,w,i)=>{const b=resolveBeat(v);if(b)p.beat=b;else w.push({code:'nhip-khong-biet',message:`Cảnh ${i+1}: nhịp “${v}” không hợp lệ, đã dùng nhịp mặc định.`,scene:i+1,field:'beat',suggestion:'Dùng: hook, setup, escalation, reveal hoặc ending.'});}],
+];
+
+/** Tách một dòng thành chỉ dẫn (nếu có). Trả về true khi dòng là chỉ dẫn hoặc ghi chú đạo diễn. */
+function parseDirectiveLine(line:string,part:TextPart,warnings:ImportWarning[],sceneIndex:number):boolean{
+  const trimmed=line.trim();
+  const inner=trimmed.startsWith('(')&&trimmed.endsWith(')')?trimmed.slice(1,-1).trim():trimmed;
+  const body=inner.replace(/^(?:đạo diễn|director)\s*:\s*/i,'');
+  for(const [pattern,apply] of directivePatterns){
+    const match=body.match(pattern);
+    if(match){apply(match[1].trim(),part,warnings,sceneIndex);return true;}
+  }
+  if(trimmed.startsWith('(')&&trimmed.endsWith(')')){
+    part.visual=((part.visual?part.visual+' ':'')+inner).slice(0,160);
+    return true;
+  }
+  return false;
+}
+
+/** Bóc dòng chỉ dẫn / ghi chú đạo diễn khỏi các dòng của một cảnh, trả về các dòng còn lại (lời kể + thoại). */
+export function applyTextLines(lines:string[],part:TextPart,warnings:ImportWarning[],sceneIndex:number):string[]{
+  const kept:string[]=[];
+  for(const line of lines){
+    if(parseDirectiveLine(line,part,warnings,sceneIndex))continue;
+    kept.push(line);
+  }
+  return kept;
+}
+
+/** Chia kịch bản text thành các phần (mỗi phần = một cảnh), bóc tiêu đề và dòng chỉ dẫn. */
+export function parseTextParts(input:string):{parts:TextPart[];title:string;warnings:ImportWarning[]}{
+  const warnings:ImportWarning[]=[];
+  const blocks=input.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean);
+  const possibleTitle=blocks[0]?.split('\n')[0]??'';
+  const hasTitle=/^(?:tựa(?: phim)?|tiêu đề|title)\s*:/i.test(possibleTitle)||blocks.length>2&&blocks[0]===possibleTitle&&possibleTitle.length<75&&!/[.!?…]$/.test(possibleTitle);
+  const first=hasTitle?possibleTitle.replace(/^(?:tựa(?: phim)?|tiêu đề|title)\s*:\s*/i,'').trim():'Phim nhập từ kịch bản';
+  const locationTitle=hasTitle?blocks[0].slice(possibleTitle.length).trim():'';
+  const body=hasTitle?[locationTitle,...blocks.slice(1)].filter(Boolean).join('\n\n'):input;
+  let rawParts=body.split(/\n\s*\n|\n(?=(?:cảnh|scene)\s*\d)/iu).filter(Boolean);
+  if(rawParts.length<2)rawParts=body.match(/[^.!?…]+(?:[.!?…]+|$)/gu)?.map(x=>x.trim()).filter(Boolean)??[body];
+  if(rawParts.length<2){
+    const words=body.split(/\s+/u);
+    if(words.length<5)throw Error('Hãy nhập ít nhất hai cảnh hoặc một đoạn kể có từ năm từ.');
+    const middle=Math.ceil(words.length/2);
+    rawParts=[words.slice(0,middle).join(' '),words.slice(middle).join(' ')];
+  }
+  // Gộp từng cặp kề nhau ngắn nhất cho tới khi còn ≤12 phần, giữ nguyên nội dung.
+  while(rawParts.length>12){
+    let best=0,bestLen=Infinity;
+    for(let i=0;i<rawParts.length-1;i++){
+      const len=rawParts[i].length+rawParts[i+1].length;
+      if(len<bestLen){bestLen=len;best=i;}
+    }
+    rawParts.splice(best,2,rawParts[best]+'\n\n'+rawParts[best+1]);
+  }
+  const scriptLength=rawParts.reduce((n,p)=>n+p.length,0);
+  if(scriptLength>20000)throw Error('Kịch bản quá dài (trên 20.000 ký tự). Hãy chia thành từng tập ngắn.');
+  const parts:TextPart[]=rawParts.map((raw,i)=>{
+    const part:TextPart={text:''};
+    const lines=raw.split(/\n/u).map(l=>l.trim()).filter(Boolean);
+    const nonHeading:string[]=[];
+    for(const line of lines){
+      // Dòng tiêu đề cảnh ("Cảnh 1 — Bến xe", "# Cảnh 1") chỉ gợi ý bối cảnh, không phải lời kể.
+      const heading=line.match(/^(?:#{1,3}\s+)?(?:cảnh|scene)\s*\d+\s*(?:[-—:]\s*(.+))?$/i);
+      if(heading){
+        if(heading[1])part.location=inferLocation(heading[1],part.location??'hallway');
+        continue;
+      }
+      nonHeading.push(line);
+    }
+    part.text=applyTextLines(nonHeading,part,warnings,i).join('\n');
+    return part;
+  });
+  return {parts,title:first,warnings};
+}
+
+/** Dựng Story từ các phần text đã tách. Dùng chung cho TXT, Markdown và DOCX. */
+export function buildStoryFromParts(parts:TextPart[],request:Request,title:string):{story:Story;warnings:ImportWarning[]}{
+  const warnings:ImportWarning[]=[];
+  const body=parts.map(p=>p.text).join('\n\n');
+  const castNames=new Map<string,Scene['actors'][number]['id']>();
+  let current:Scene['location']='hallway';
+  const scenes=parts.map((p,i)=>{
+    current=p.location??inferLocation(p.text,current);
+    const dialogue:Scene['dialogue']=[];
+    const paragraphs=p.text.split(/\n/u).filter(line=>!/^\s*(?:cảnh|scene)\s*\d/i.test(line));
+    const narration=paragraphs.flatMap(line=>{
+      const match=line.match(/^\s*([\p{L}][\p{L} ]{0,20}):\s*(.+)$/u);
+      if(!match||dialogue.length>=3||match[2].length>260)return [line.trim()];
+      const label=match[1].toLowerCase();
+      if(/^(?:lời kể|kể chuyện|narrator)$/.test(label))return [match[2]];
+      if(!castNames.has(label))castNames.set(label,people[castNames.size%people.length]);
+      dialogue.push({speaker:castNames.get(label)!,text:match[2]});
+      return [];
+    }).filter(Boolean).join(' ');
+    const action=/điện thoại|tin nhắn|phone|message/i.test(p.text)?'read-message':/chạy|run/i.test(p.text)?'run':/mở cửa|open.*door/i.test(p.text)?'open-door':i%2===0?'walk':'look-right';
+    const ids=[...new Set(dialogue.map(x=>x.speaker))];
+    const actorIds=ids.length?ids:['student' as const];
+    const props=p.props? p.props.map((id)=>({id,x:365,y:485} as Scene['props'][number])) :
+      action==='read-message'?[{id:'phone',x:365,y:485}]:action==='open-door'?[{id:'door',x:365,y:490}]:[];
+    const beat=p.beat??(i===0?'hook':i===parts.length-1?'ending':'escalation');
+    // Góc máy mặc định do đạo diễn gợi ý theo dữ liệu cảnh (thay chu kỳ
+    // close/wide/medium cũ — lặp cùng một kiểu zoom cho mọi cảnh). Chỉ dẫn
+    // "Góc máy:"/"Chuyển động:" trong kịch bản vẫn thắng.
+    const baseScene={id:'scene-'+(i+1),seconds:Math.max(2,Math.min(17,request.seconds/parts.length)),location:current,
+      actors:actorIds.map((id,k)=>({id,x:actorIds.length===1?251:154+k*110,expression:i===0?'surprised':'tense',action:ids.length?'talk':action})),
+      props,beat,dialogue,narration} as Scene;
+    const suggestion=suggestShot(baseScene,{index:i,isTwistScene:false,isClueScene:false});
+    return {...baseScene,
+      shot:p.shot??suggestion.shot,
+      move:p.move??suggestion.move,
+      narration,dialogue,
+      sounds:p.sounds??(action==='read-message'?['ping']:action==='open-door'?['door']:i%2===0?['step']:[]),
+      music:p.music,
+      visual:p.visual??''
+    };
+  });
+  // Lời kể quá dài không còn bị lỗi nữa: tách thành nhiều cảnh, gộp lại nếu vượt 12 cảnh.
+  let finalScenes=scenes.flatMap(s=>splitLongScene(s as unknown as Record<string,unknown>)) as unknown as Scene[];
+  if(finalScenes.length>12)finalScenes=mergeScenes(finalScenes as unknown as Record<string,unknown>[],12).scenes as unknown as Scene[];
+  finalScenes[0].beat='hook';
+  finalScenes[finalScenes.length-1].beat='ending';
+  for(let i=1;i<finalScenes.length-1;i++)if(finalScenes[i].beat==='hook'||finalScenes[i].beat==='ending')finalScenes[i].beat='escalation';
+  try{
+    const story=validateStory({title,language:request.language,genre:request.genre,style:request.style,voice:request.voice,
+      subtitleStyle:request.subtitleStyle,premise:body.trim().slice(0,280),scenes:finalScenes});
+    return {story,warnings};
+  }catch(error){throw Error(explainImportError(error,{scenes:finalScenes}));}
+}
+
 export function importStory(request:Request, override=false):Story{
   let input=request.script.trim();
   if(!input)throw Error('Hãy dán kịch bản, lời thoại hoặc JSON.');
@@ -398,66 +514,6 @@ export function importStory(request:Request, override=false):Story{
       return validateStory(override?{...(normalized as Record<string,unknown>),voice:request.voice,subtitleStyle:request.subtitleStyle}:normalized);
     }catch(error){throw Error(explainImportError(error,normalized));}
   }
-  const blocks=input.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean);
-  const possibleTitle=blocks[0]?.split('\n')[0]??'';
-  const hasTitle=/^(?:tựa(?: phim)?|tiêu đề|title)\s*:/i.test(possibleTitle)||blocks.length>2&&blocks[0]===possibleTitle&&possibleTitle.length<75&&!/[.!?…]$/.test(possibleTitle);
-  const first=hasTitle?possibleTitle.replace(/^(?:tựa(?: phim)?|tiêu đề|title)\s*:\s*/i,'').trim():'Phim nhập từ kịch bản';
-  const locationTitle=hasTitle?blocks[0].slice(possibleTitle.length).trim():'';
-  const body=hasTitle?[locationTitle,...blocks.slice(1)].filter(Boolean).join('\n\n'):input;
-  let parts=body.split(/\n\s*\n|\n(?=(?:cảnh|scene)\s*\d)/iu).filter(Boolean);
-  if(parts.length<2)parts=body.match(/[^.!?…]+(?:[.!?…]+|$)/gu)?.map(x=>x.trim()).filter(Boolean)??[body];
-  if(parts.length<2){
-    const words=body.split(/\s+/u);
-    if(words.length<5)throw Error('Hãy nhập ít nhất hai cảnh hoặc một đoạn kể có từ năm từ.');
-    const middle=Math.ceil(words.length/2);
-    parts=[words.slice(0,middle).join(' '),words.slice(middle).join(' ')];
-  }
-  // Trước đây đoạn gộp >12 phần bị lỗi (filter rồi map theo chỉ số mới nên
-  // mất nội dung). Giờ gộp từng cặp kề nhau ngắn nhất cho tới khi còn ≤12 phần.
-  while(parts.length>12){
-    let best=0,bestLen=Infinity;
-    for(let i=0;i<parts.length-1;i++){
-      const len=parts[i].length+parts[i+1].length;
-      if(len<bestLen){bestLen=len;best=i;}
-    }
-    parts.splice(best,2,parts[best]+'\n\n'+parts[best+1]);
-  }
-  const scriptLength=parts.reduce((n,p)=>n+p.length,0);
-  if(scriptLength>5100)throw Error('Kịch bản quá dài. Hãy chia thành từng tập ngắn.');
-  const castNames=new Map<string,Scene['actors'][number]['id']>();
-  let current:Scene['location']='hallway';
-  const scenes=parts.map((p,i)=>{
-    current=inferLocation(p,current);
-    const dialogue:Scene['dialogue']=[];
-    const paragraphs=p.split(/\n/u).filter(line=>!/^\s*(?:cảnh|scene)\s*\d/i.test(line));
-    const narration=paragraphs.flatMap(line=>{
-      const match=line.match(/^\s*([\p{L}][\p{L} ]{0,20}):\s*(.+)$/u);
-      if(!match||dialogue.length>=3||match[2].length>260)return [line.trim()];
-      const label=match[1].toLowerCase();
-      if(/^(?:lời kể|kể chuyện|narrator)$/.test(label))return [match[2]];
-      if(!castNames.has(label))castNames.set(label,people[castNames.size%people.length]);
-      dialogue.push({speaker:castNames.get(label)!,text:match[2]});
-      return [];
-    }).filter(Boolean).join(' ');
-    const action=/điện thoại|tin nhắn|phone|message/i.test(p)?'read-message':/chạy|run/i.test(p)?'run':/mở cửa|open.*door/i.test(p)?'open-door':i%2===0?'walk':'look-right';
-    const ids=[...new Set(dialogue.map(x=>x.speaker))];
-    const actorIds=ids.length?ids:['student' as const];
-    return {id:'scene-'+(i+1),seconds:Math.max(2,Math.min(17,request.seconds/parts.length)),location:current,
-      actors:actorIds.map((id,k)=>({id,x:actorIds.length===1?251:154+k*110,expression:i===0?'surprised':'tense',action:ids.length?'talk':action})),
-      props:action==='read-message'?[{id:'phone',x:365,y:485}]:action==='open-door'?[{id:'door',x:365,y:490}]:[],
-      shot:['close','wide','medium'][i%3],move:['dolly-in','track','pan','reveal'][i%4],
-      narration,dialogue,beat:i===0?'hook':i===parts.length-1?'ending':'escalation',
-      sounds:action==='read-message'?['ping']:action==='open-door'?['door']:i%2===0?['step']:[]
-    };
-  });
-  // Lời kể quá dài không còn bị lỗi nữa: tách thành nhiều cảnh, gộp lại nếu vượt 12 cảnh.
-  let finalScenes=scenes.flatMap(s=>splitLongScene(s as unknown as Record<string,unknown>)) as unknown as Scene[];
-  if(finalScenes.length>12)finalScenes=mergeScenes(finalScenes as unknown as Record<string,unknown>[],12).scenes as unknown as Scene[];
-  finalScenes[0].beat='hook';
-  finalScenes[finalScenes.length-1].beat='ending';
-  for(let i=1;i<finalScenes.length-1;i++)if(finalScenes[i].beat==='hook'||finalScenes[i].beat==='ending')finalScenes[i].beat='escalation';
-  try{
-    return validateStory({title:first,language:request.language,genre:request.genre,style:request.style,voice:request.voice,
-      subtitleStyle:request.subtitleStyle,premise:body.trim().slice(0,280),scenes:finalScenes});
-  }catch(error){throw Error(explainImportError(error,{scenes:finalScenes}));}
+  const {parts,title}=parseTextParts(input);
+  return buildStoryFromParts(parts,request,title).story;
 }
