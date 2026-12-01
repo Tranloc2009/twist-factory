@@ -20,6 +20,8 @@ if errorlevel 1 goto error
 set "TWIST_NODE=%CD%\data\runtime\%DIST%\node.exe"
 set "TWIST_NPM=%CD%\data\runtime\%DIST%\node_modules\npm\bin\npm-cli.js"
 :install
+rem npm chay script cai dat cua goi (vd: esbuild chay "node install.js") nen thu muc chua node.exe phai co trong PATH, neu khong se bao "node is not recognized".
+for %%D in ("%TWIST_NODE%") do set "PATH=%%~dpD;%PATH%"
 "%TWIST_NODE%" "%TWIST_NPM%" ci --no-audit --no-fund
 if errorlevel 1 goto error
 "%TWIST_NODE%" "node_modules\typescript\bin\tsc" --noEmit
