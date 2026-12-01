@@ -5,6 +5,10 @@ Studio Windows để tạo phim hoạt hình ngắn dọc từ kịch bản củ
 
 ## Mở và tạo phim
 
+**Cách đơn giản nhất — chạy 1 click:** tải ZIP của nhánh `offline-production-upgrade` trên GitHub, giải nén, double-click **`Chay-Twist-Factory.cmd`**. File này tự kiểm tra Node.js (thiếu hoặc cũ hơn 23 thì tải bản portable 24), cảnh báo nếu thiếu Chrome/Edge, tự cài đặt khi chưa có (`npm ci` + build) rồi tự mở Studio tại [127.0.0.1:4177](http://127.0.0.1:4177). Cửa sổ đen cứ để mở trong lúc xài; khi xong thì bấm phím bất kỳ trong cửa sổ đó để tắt Studio (đóng bằng nút X thì Studio vẫn chạy nền — chạy `Stop-Studio.cmd` để tắt hẳn). Lần đầu cần mạng để tải Node/gói npm; lần sau mở lại là chạy ngay vì đã cài đủ. **File này chưa từng chạy thử trên Windows thật** — người dùng là người chạy đầu tiên, có lỗi thì báo lại kèm ảnh chụp cửa sổ.
+
+Cách chạy bằng 2 file riêng (vẫn dùng được như trước):
+
 1. Trên Windows x64 có Chrome hoặc Edge, chạy **Setup-Studio.cmd** nếu mới giải nén. Lần này cần mạng. Nếu chưa có Node.js kèm npm, trình cài đặt dùng bản Node.js di động trong chính thư mục dự án.
 2. Chạy **Start-Studio.cmd**. Studio mở tại [127.0.0.1:4177](http://127.0.0.1:4177).
 3. Trong **Cài đặt**, kiểm tra bộ dựng, chọn ngôn ngữ và thư mục phim. Có thể mở **Thư viện** để dựng thử một phim mẫu.
