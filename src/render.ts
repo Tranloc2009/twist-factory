@@ -5,6 +5,7 @@ import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {mkdir,rename,rm,stat,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {availableParallelism} from 'node:os';
 import {root,saveJson} from './io.ts';
 import {assess,fps} from './schema.ts';
 import type {Film} from './schema.ts';
@@ -25,6 +26,32 @@ const browserCandidates=[
 const browserExecutable=browserCandidates.find((file):file is string=>Boolean(file&&existsSync(file)));
 export const rendererStatus=()=>({ready:Boolean(browserExecutable&&existsSync(ffmpeg)&&existsSync(ffprobe)),
   browser:browserExecutable?.includes('msedge')?'Microsoft Edge':browserExecutable?'Chrome / Chromium':null});
+
+/**
+ * Số luồng dựng khung. Trước đây cố định là 2 dù máy có nhiều nhân.
+ * Mặc định: số nhân CPU (tối thiểu 2, tối đa 8). Trên i3-1115G4 (2 nhân/4 luồng)
+ * cho 4, trên i5-12400F (6 nhân/12 luồng) cho 8. Đặt TWIST_CONCURRENCY để ép
+ * một giá trị khác (1–16). Đọc env mỗi lần gọi để test và đổi giữa chừng được.
+ */
+export function renderConcurrency():number{
+  const forced=Number(process.env.TWIST_CONCURRENCY);
+  if(Number.isInteger(forced))return Math.max(1,Math.min(16,forced));
+  return Math.max(2,Math.min(8,availableParallelism()));
+}
+
+/** Chạy fn trên items với tối đa `size` tác vụ cùng lúc, giữ nguyên thứ tự. */
+async function mapPool<T,R>(items:readonly T[],size:number,fn:(item:T,index:number)=>Promise<R>):Promise<R[]>{
+  const results=new Array<R>(items.length);
+  let next=0;
+  const workers=Array.from({length:Math.max(1,Math.min(size,items.length))},async()=>{
+    while(next<items.length){
+      const index=next++;
+      results[index]=await fn(items[index],index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 export function command(executable:string,args:string[],signal?:AbortSignal):Promise<{out:Buffer;err:string}>{
   return new Promise((resolve,reject)=>{
@@ -52,13 +79,15 @@ export async function renderEpisode(film:Film,dir:string,previewOnly:boolean,pro
     const composition=await selectComposition({serveUrl,id:'TwistFilm',inputProps,browserExecutable,logLevel:'error'});
     signal.throwIfAborted();
     await renderMedia({serveUrl,composition,inputProps,browserExecutable,codec:'h264',muted:true,
-      outputLocation:out,scale:previewOnly?.5:1,concurrency:2,crf:previewOnly?23:19,x264Preset:'veryfast',
+      outputLocation:out,scale:previewOnly?.5:1,concurrency:renderConcurrency(),crf:previewOnly?23:19,x264Preset:'veryfast',
       jpegQuality:85,logLevel:'error',cancelSignal:cancel.cancelSignal,
       onProgress:({progress:value})=>progress(Math.max(0,Math.min(99,Math.floor(value*100))))});
     await command(ffmpeg,['-hide_banner','-loglevel','error','-y','-i',out,'-i',join(dir,'mix.wav'),'-c:v','copy','-c:a','aac','-t',String(film.frames/fps),'-b:a','128k','-ar','48000','-movflags','+faststart',join(dir,'mux.part.mp4')],signal);
     await rename(join(dir,'mux.part.mp4'),final);
     if(!previewOnly){
-      await command(ffmpeg,['-hide_banner','-loglevel','error','-y','-i',final,'-vf','scale=540:960','-c:v','libx264','-threads','2','-preset','veryfast','-crf','24','-c:a','copy','-movflags','+faststart',join(dir,'preview.part.mp4')],signal);
+      // Bản xem trước 540x960 được mã hoá lại từ bản Full HD. Trước đây ép
+      // threads=2; giờ dùng chung số luồng CPU để bước này không thành nút cổ chai.
+      await command(ffmpeg,['-hide_banner','-loglevel','error','-y','-i',final,'-vf','scale=540:960','-c:v','libx264','-threads',String(renderConcurrency()),'-preset','veryfast','-crf','24','-c:a','copy','-movflags','+faststart',join(dir,'preview.part.mp4')],signal);
       await rename(join(dir,'preview.part.mp4'),join(dir,'preview.mp4'));
     }
     progress(100);
@@ -75,7 +104,7 @@ export async function verifyMedia(file:string,film:Film,audio:{peakDb:number;spo
   const sound=metadata.streams.find((s:{codec_type:string})=>s.codec_type==='audio');
   const duration=Number(metadata.format.duration);
   const dim=previewOnly?[540,960]:[1080,1920];
-  const actual=await command(ffmpeg,['-v','error','-threads','2','-i',file,'-vf','scale=16:28','-r','4','-pix_fmt','rgb24','-c:v','rawvideo','-f','image2pipe','-an','-'],signal);
+  const actual=await command(ffmpeg,['-v','error','-threads',String(renderConcurrency()),'-i',file,'-vf','scale=16:28','-r','4','-pix_fmt','rgb24','-c:v','rawvideo','-f','image2pipe','-an','-'],signal);
   const slice=16*28*3, frames=Math.floor(actual.out.length/slice);
   let black=0,motion=0;
   for(let i=0;i<frames;i++){
@@ -115,11 +144,15 @@ export async function contactFrames(file:string,film:Film,dir:string,signal:Abor
   const path=join(dir,'frames');await mkdir(path,{recursive:true});
   const extract=async(at:number,out:string)=>command(ffmpeg,['-hide_banner','-loglevel','error','-y','-ss',String(at),'-i',file,
     '-frames:v','1','-vf','scale=540:960','-threads','1',out],signal);
-  for(const shot of film.shots){
+  // Trước đây trích từng khung nối tiếp nhau (6 cảnh = 6 lần gọi ffmpeg).
+  // Các khung độc lập nhau nên trích song song, giới hạn 4 cùng lúc để
+  // không tranh CPU với bước dựng.
+  const jobs=film.shots.map(shot=>{
     const first=shot.cues[0];
     const frame=first?first.start+Math.floor((first.end-first.start)/2):shot.start+Math.floor(shot.frames*.45);
-    await extract(frame/fps,join(path,shot.id+'.png'));
-  }
+    return {at:frame/fps,out:join(path,shot.id+'.png')};
+  });
+  await mapPool(jobs,Math.min(4,renderConcurrency()),job=>extract(job.at,job.out));
   await extract((film.shots[0].start+Math.round(film.shots[0].frames*.47))/fps,join(dir,'thumbnail.png'));
 }
 

@@ -8,6 +8,7 @@ import {spawn} from 'node:child_process';
 import type {Story,Actor} from './schema.ts';
 import {castLibrary} from './assets.ts';
 import {localVoiceId,localVoiceInstalled,localVoiceNotice,speakLocal} from './piper-local.ts';
+import {edgeNotice,edgeProvider} from './edge-tts.ts';
 import type {Scene} from './schema.ts';
 // @ts-expect-error The upstream Emscripten entry point has no declarations.
 import ESpeakNg from 'espeak-ng';
@@ -107,23 +108,54 @@ const bundledPiper:VoiceProvider={
     return speakLocal(text,pace,variation);
   }
 };
-export const getProvider=(language:Story['language'])=>
-  piper.available(language)?piper:bundledPiper.available(language)?bundledPiper:espeak;
+/** Giọng Việt mặc định là Edge TTS (cần mạng). TWIST_VOICE_PROVIDER=edge/piper/espeak để ép giọng; TWIST_EDGE_DISABLED=1 bỏ qua Edge. */
+export const getProvider=(language:Story['language'])=>{
+  if(language!=='vi')return espeak;
+  const forced=process.env.TWIST_VOICE_PROVIDER?.trim().toLowerCase();
+  const edgeOn=process.env.TWIST_EDGE_DISABLED!=='1';
+  if(forced==='espeak')return espeak;
+  if(forced==='piper')return piper.available(language)?piper:bundledPiper.available(language)?bundledPiper:espeak;
+  if(forced==='edge')return edgeOn?edgeProvider:piper.available(language)?piper:bundledPiper.available(language)?bundledPiper:espeak;
+  if(edgeOn)return edgeProvider;
+  return piper.available(language)?piper:bundledPiper.available(language)?bundledPiper:espeak;
+};
 export const piperNotice={name:'Piper, model do người vận hành cấu hình',license:'Xem thẻ giấy phép của model đã cài. Gợi ý VAIS-1000, CC BY 4.0 cho bộ dữ liệu.',source:'https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md'};
 export function speechNotice(id?:string){
+  if(id?.startsWith('edge:'))return edgeNotice;
   if(id?.startsWith('piper:vais1000-medium-'))return localVoiceNotice;
   return id?.startsWith('piper:')?piperNotice:voiceNotice;
 }
+// Edge vừa lỗi mạng thì bỏ qua Edge trong 10 phút, để các câu sau đi thẳng sang giọng dự phòng thay vì chờ hết timeout từng câu.
+let edgeFailedAt=0;
+const edgeUnavailable=()=>Date.now()-edgeFailedAt<10*60*1000;
 export async function speech(cache:string, text:string, story:Story,speaker?:Actor['id'],beat:Beat='setup',provider=getProvider(story.language)) {
   const voice=speaker?castLibrary[speaker].voice:story.voice;
-  const key=createHash('sha256').update(JSON.stringify([provider.id,story.language,voice,beat,text])).digest('hex');
-  const file=join(cache,key+'.wav');
-  try{return decodeWav(await readFile(file));}
-  catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
-  const buffer=await provider.speak(text,story.language,voice,beat);
-  const audio=decodeWav(buffer);
-  if(!audio.some(value=>Math.abs(value)>.015)) throw Error('Bộ lồng tiếng trả về âm thanh rỗng.');
-  await mkdir(cache,{recursive:true});
-  await writeFile(file,buffer);
-  return audio;
+  const fallbacks:VoiceProvider[]=[bundledPiper.available(story.language)?bundledPiper:piper.available(story.language)?piper:espeak,espeak];
+  const candidates=provider.id.startsWith('edge:')
+    ?[provider,...fallbacks.filter((candidate,index,self)=>self.findIndex(other=>other.id===candidate.id)===index)]
+    :[provider];
+  let firstError:Error|undefined;
+  for(const candidate of candidates){
+    if(candidate.id.startsWith('edge:')&&edgeUnavailable())continue;
+    const key=createHash('sha256').update(JSON.stringify([candidate.id,story.language,voice,beat,text])).digest('hex');
+    const file=join(cache,key+'.wav');
+    try{return decodeWav(await readFile(file));}
+    catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    try{
+      const buffer=await candidate.speak(text,story.language,voice,beat);
+      const audio=decodeWav(buffer);
+      if(!audio.some(value=>Math.abs(value)>.015)) throw Error('Bộ lồng tiếng trả về âm thanh rỗng.');
+      await mkdir(cache,{recursive:true});
+      await writeFile(file,buffer);
+      return audio;
+    }catch(error){
+      const failure=error instanceof Error?error:Error(String(error));
+      if(!firstError)firstError=failure;
+      if(candidate.id.startsWith('edge:'))edgeFailedAt=Date.now();
+    }
+  }
+  if(firstError&&candidates.length>1){
+    throw Error('Edge TTS không đọc được, kiểm tra mạng rồi thử lại. Lỗi Edge: '+firstError.message+' Giọng dự phòng cũng lỗi.');
+  }
+  throw firstError??Error('Bộ lồng tiếng không tạo được âm thanh.');
 }

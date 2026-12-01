@@ -11,6 +11,9 @@
 | D — Tự động hóa | Nhập văn bản và JSON, hàng đợi tuần tự, checkpoint, cache WAV, giới hạn sửa cho Ollama. Kiểm tra Ollama qua fixture cục bộ. |
 | E — Studio | Giao diện tiếng Việt, lựa chọn bằng bàn phím và chuột, màn xem phim, thư viện, cài đặt, launcher Windows. |
 | F — QA | Kiểm tra khung đại diện, phụ đề và luồng âm. Thử đóng rồi mở lại khi đang render, phát byte-range, duyệt, sao lưu và phục hồi. |
+| G — Nâng cấp import & tốc độ (2026-12-01, chưa push) | Sửa `package-lock.json` lệch (`npm ci` chạy được). Import từ AI ngoài chịu được BOM, khối markdown, chữ giải thích, `{story:...}`, mảng cảnh, trường thừa, enum tiếng Việt, mã cảnh có dấu cách, số vượt giới hạn, cảnh dài tự tách, gộp >12 cảnh không mất nội dung; lỗi báo đúng cảnh/trường bằng tiếng Việt. Số luồng dựng theo CPU (2–8, `TWIST_CONCURRENCY` để ép). Trích khung đại diện song song. Camera tách ra `src/camera.ts` và có test giữ đạo cụ có chữ trong khung. Không đổi phần AI, schema, 2 phim mẫu hay định dạng đầu ra. |
+
+**Đo sau nâng cấp (máy Linux kiểm thử, 4 nhân)** — `npm ci` pass (264 gói). `npm test` 14/14 pass (5 test cũ + 9 test mới). `npm run build` pass. `sample --first --audio-only` ra phim 49,97 giây / 17 WAV như trước. Kiểm tra tích hợp: JSON lộn xộn kiểu AI ngoài (BOM + markdown + `{story}` + enum tiếng Việt + mã cảnh có dấu) nhập xong dựng audio được 6 cảnh / 61,9 giây / 17 WAV. Dựng MP4 trọn gói chưa đo được trên máy này vì thiếu Chrome/Edge (giới hạn môi trường, không phải lỗi code); tốc độ dựng thực tế cần đo lại trên máy Windows của người dùng.
 
 **Quyết định kỹ thuật** — SVG có rig 2D chạy theo khung. Lưu trạng thái trong JSON ghi theo cơ chế tệp tạm. TTS tiếng Việt offline bằng eSpeak NG, Ollama chỉ chạy theo yêu cầu và không tải model trong phiên nghiệm thu.
 

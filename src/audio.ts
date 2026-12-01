@@ -51,7 +51,7 @@ export async function prepareAudio(story:Story,dir:string,cache:string,audioImpo
   await mkdir(dir,{recursive:true});
   const shots:Shot[]=[];
   const provider=getProvider(story.language);
-  const neural=provider.id.startsWith('piper:');
+  const neural=provider.id.startsWith('piper:')||provider.id.startsWith('edge:');
   const segments:{at:number;samples:Float32Array;gain?:number}[]=[];
   let synthesized=0;
   let start=0;
